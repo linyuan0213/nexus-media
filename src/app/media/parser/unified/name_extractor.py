@@ -8,6 +8,7 @@ from app.media.parser.unified.constants import _ANIME_NO_WORDS, _NAME_CLEANUP_RE
 from app.utils import StringUtils
 from app.utils.chinese_utils import to_simplified
 
+from .._release_groups import ReleaseGroupsMatcher
 from .types import ParseContext
 
 _CHINESE_META_CLEAN = frozenset("粤日英简繁国台港双多单语字幕音轨频内嵌封挂压效硬软中外体转载自搬运")
@@ -133,9 +134,11 @@ _META_TOKEN_RE = re.compile(
 )
 
 _GROUP_KEYWORDS_RE = re.compile(
-    r"字幕|压制|制作组|发布组|字幕社|工作室|论坛|奶茶屋|茶屋|字幕组|汉化|翻译|搬运|资源组|分享组",
+    r"字幕|压制|制作组|发布组|字幕社|工作室|论坛|奶茶屋|茶屋|字幕组|汉化|翻译|搬运|资源组|分享组|Raws|Fansub|Sub|Studio|Works|Next",
     re.IGNORECASE,
 )
+
+_RELEASE_GROUP_MATCHER = ReleaseGroupsMatcher()
 
 # 语义歧义 token：既可能是发布标签（Movie/TV/Game/End/Final/Max/MA/DC…），也可能是片名本身
 # 仅当它位于已消费元数据（分辨率/来源/编码/季集/年份等）之后时才按标签剥离，
@@ -300,8 +303,9 @@ def _extract_group_from_original(ctx: ParseContext, prepared_text: str, original
         return
     for m in re.finditer(r"\[([^\]]+)\]", original_text):
         inner = m.group(1).strip()
-        if _GROUP_KEYWORDS_RE.search(inner) and not all(c in _CHINESE_META_CLEAN for c in inner):
-            ctx.release_group = inner
+        matched_group = _RELEASE_GROUP_MATCHER.match(title=f"[{inner}]")
+        if matched_group or (_GROUP_KEYWORDS_RE.search(inner) and not all(c in _CHINESE_META_CLEAN for c in inner)):
+            ctx.release_group = matched_group or inner
             break
 
 
@@ -320,9 +324,10 @@ def _extract_bracket_name(ctx: ParseContext, prepared_text: str, original_text: 
             continue
         if release_group and bc_clean.upper() == release_group.upper():
             continue
-        if _GROUP_KEYWORDS_RE.search(bc_clean):
+        matched_group = _RELEASE_GROUP_MATCHER.match(title=f"[{bc_clean}]")
+        if matched_group or _GROUP_KEYWORDS_RE.search(bc_clean):
             if not ctx.release_group:
-                ctx.release_group = bc_clean
+                ctx.release_group = matched_group or bc_clean
             continue
 
         # 提取 bracket 前的文本作为潜在中文名

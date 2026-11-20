@@ -272,7 +272,7 @@ class SearchOrchestrator:
             rating = max(ratings.values())
         try:
             info.vote_average = round(float(rating or 0), 1)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             info.vote_average = 0.0
         info.anchor_provider = anchor_provider
         info.anchor_external_id = str(anchor_external_id)
@@ -642,6 +642,20 @@ class SearchOrchestrator:
             overview = match_media.overview
             vote = match_media.vote_average
             for mi in media_list:
+                # 识别/合并阶段可能丢失种子解析属性；用原始种子名补回，避免结果筛选全部显示未知。
+                if mi.org_string and not (
+                    mi.resource_pix and mi.resource_type and mi.resource_team and mi.video_encode
+                ):
+                    parsed = meta_info(title=mi.org_string)
+                    for attr in (
+                        "resource_pix",
+                        "resource_type",
+                        "resource_effect",
+                        "resource_team",
+                        "video_encode",
+                    ):
+                        if not getattr(mi, attr, None):
+                            setattr(mi, attr, getattr(parsed, attr, None))
                 current_poster = mi.get_poster_image()
                 if poster_url and (not current_poster or str(current_poster) == DEFAULT_TMDB_IMAGE):
                     mi.poster_path = poster_url
