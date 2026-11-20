@@ -80,6 +80,8 @@ class ProviderDescriptor(BaseModel):
     media_kinds: frozenset[MediaKind] = frozenset()
     content_profiles: frozenset[str] = frozenset()
     ref_prefixes: frozenset[str] = frozenset()
+    search_patterns: tuple[str, ...] = ()
+    search_priority: int = 100
     search_mode: str = ""
     rating_max: int = 10
     default_priority: int = 100
