@@ -1,4 +1,5 @@
 import re
+from collections import Counter
 
 import log
 from app.domain.episode_utils import infer_episode_key
@@ -70,6 +71,7 @@ class SearchResultService:
         search_results_dict = {}
         total = len(search_results)
         rating_cache: dict[tuple[str, str, str], str] = {}
+        year_counts: dict[str, Counter[str]] = {}
 
         for item in search_results:
             restype, respix, reseffect, video_encode = self._parse_res_type(item.RES_TYPE)
@@ -88,6 +90,15 @@ class SearchResultService:
             mtype = item.TYPE or ""
             parsed_mtype = ProviderMediaType.from_value(mtype)
             media_type = mtype or ProviderMediaType.UNKNOWN.value
+            anchor_provider = str(getattr(item, "ANCHOR_PROVIDER", "") or "")
+            anchor_external = str(getattr(item, "ANCHOR_EXTERNAL_ID", "") or "")
+            if not anchor_provider and item.TMDBID:
+                anchor_provider, anchor_external = "tmdb", str(item.TMDBID)
+            identity_key = f"anchor:{anchor_provider}:{anchor_external}" if anchor_provider and anchor_external else ""
+            # 已带元数据锚点的搜索，同一作品必须归到一张卡片；不能再按种子
+            # 解析出的年份拆组，否则 2001/2002 会变成两张结果卡。
+            if identity_key:
+                title_string = identity_key
             # 兼容修复前落库的旧结果：TYPE/ES_STRING 为空时从种子名补解析，
             # 避免旧搜索会话把动漫/剧集全部归到 movie。
             if (not item.TYPE or not item.ES_STRING) and item.TORRENT_NAME:
@@ -97,10 +108,11 @@ class SearchResultService:
                     media_type = parsed.type.value if parsed.type is not None else media_type
                 if parsed is not None and not item.ES_STRING:
                     item.ES_STRING = parsed.get_season_episode_string() or ""
-            # 剧集/动漫按标题聚合，避免同一部剧的 2025/2026 季标签拆成多张卡片；
-            # 电影保留年份，用于区分同名翻拍。
-            if item.YEAR and parsed_mtype == ProviderMediaType.MOVIE:
+            # 没有锚点时保留电影年份，用于区分同名翻拍。
+            if item.YEAR and parsed_mtype == ProviderMediaType.MOVIE and not identity_key:
                 title_string = f"{title_string} ({item.YEAR})"
+            if identity_key:
+                year_counts.setdefault(title_string, Counter())[str(item.YEAR or "")] += 1
             se_key = (
                 item.ES_STRING
                 if item.ES_STRING and parsed_mtype != ProviderMediaType.MOVIE
@@ -154,10 +166,6 @@ class SearchResultService:
                     respix,
                 )
             else:
-                anchor_provider = str(getattr(item, "ANCHOR_PROVIDER", "") or "")
-                anchor_external = str(getattr(item, "ANCHOR_EXTERNAL_ID", "") or "")
-                if not anchor_provider and item.TMDBID:
-                    anchor_provider, anchor_external = "tmdb", str(item.TMDBID)
                 fav, rssid = 0, None
                 if item.TMDBID or anchor_provider:
                     fav, rssid, _ = check_media_exists(
@@ -224,6 +232,11 @@ class SearchResultService:
                 }
 
         for _title, item in search_results_dict.items():
+            counts = year_counts.get(_title)
+            if counts and _title.startswith("anchor:"):
+                valid_years = [(year, count) for year, count in counts.items() if re.fullmatch(r"\d{4}", year)]
+                if valid_years:
+                    item["year"] = max(valid_years, key=lambda entry: entry[1])[0]
             item["filter"]["season"].sort(reverse=True)
             item["filter"]["releasegroup"] = sorted(item["filter"]["releasegroup"], key=lambda x: (x == "未知", x))
             item["filter"]["resolution"] = sorted(

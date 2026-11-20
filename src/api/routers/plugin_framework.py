@@ -390,6 +390,7 @@ def list_hook_events(
 def get_plugin_data(
     plugin_id: str,
     filename: str,
+    preserve_keys: bool = False,
     user: str = Depends(require_any_permission("plugin:view", "plugin:manage")),
     svc: PluginFrameworkService = Depends(get_plugin_framework_service),
 ):
@@ -406,8 +407,8 @@ def get_plugin_data(
             return success(data=[])
         with open(target, encoding="utf-8") as f:
             data = json.load(f)
-        # 如果是字典，返回 values 列表
-        if isinstance(data, dict):
+        # 默认将字典转成 values 列表；需要保留记录 key 的插件显式传 preserve_keys=true
+        if isinstance(data, dict) and not preserve_keys:
             return success(data=list(data.values()))
         return success(data=data)
     except (ServiceError, DomainError) as e:

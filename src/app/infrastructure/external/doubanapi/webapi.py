@@ -3,6 +3,7 @@ from typing import Any
 
 from lxml import etree
 
+import log
 from app.infrastructure.cache_system import lru_cache_with_ttl
 from app.infrastructure.http.auth import CookieAuth
 from app.infrastructure.http.client import HttpClient
@@ -16,6 +17,10 @@ class DoubanWeb:
     _search_base = "https://search.douban.com"
     _page_limit = 50
     _timout = 5
+    _user_agent = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    )
 
     _weburls = {
         # 详情
@@ -140,7 +145,15 @@ class DoubanWeb:
     @classmethod
     def _get_client(cls) -> HttpClient:
         if not hasattr(cls, "_client"):
-            cls._client = HttpClient(config=HttpClientConfig(timeout=cls._timout))
+            cls._client = HttpClient(
+                config=HttpClientConfig(
+                    timeout=cls._timout,
+                    default_headers={
+                        "User-Agent": cls._user_agent,
+                        "Accept-Language": "zh-CN,zh;q=0.9",
+                    },
+                )
+            )
         return cls._client
 
     @classmethod
@@ -148,7 +161,13 @@ class DoubanWeb:
         req_url = cls._weburls.get(url)
         if not req_url:
             return None
-        return cls._get_client().get(url=req_url % kwargs, auth=CookieAuth(cookie)).text
+        request_url = req_url % kwargs
+        response = cls._get_client().get(url=request_url, auth=CookieAuth(cookie))
+        text = response.text
+        if cookie and ("禁止访问" in text or "/misc/sorry" in str(response.url)):
+            log.warn("[Douban]配置的 Cookie 被豆瓣拒绝，自动改用匿名请求")
+            text = cls._get_client().get(url=request_url, auth=CookieAuth(None)).text
+        return text
 
     @classmethod
     def __invoke_json(cls, url, *kwargs):
@@ -247,6 +266,44 @@ class DoubanWeb:
         查询详情
         """
         return cls.__get_obj("detail", cls.__invoke_web("detail", cookie, doubanid))
+
+    @classmethod
+    def set_interest(cls, cookie: str, doubanid: str, interest: str) -> tuple[bool, str]:
+        """标记豆瓣在看/看过；需要登录态 Cookie。"""
+        if interest not in {"do", "collect", "wish"}:
+            return False, "无效的豆瓣状态"
+        if not cookie:
+            return False, "未配置豆瓣 Cookie"
+        ck = ""
+        for part in cookie.split(";"):
+            key, _, value = part.strip().partition("=")
+            if key == "ck":
+                ck = value
+                break
+        try:
+            response = cls._get_client().post(
+                f"https://movie.douban.com/j/subject/{doubanid}/interest",
+                auth=CookieAuth(cookie),
+                headers={
+                    "Referer": f"https://movie.douban.com/subject/{doubanid}/",
+                    "X-Requested-With": "XMLHttpRequest",
+                },
+                data={
+                    "ck": ck,
+                    "interest": interest,
+                    "rating": "",
+                    "foldcollect": "F",
+                    "tags": "",
+                    "comment": "",
+                    "share_cascade": "",
+                },
+            )
+            result = response.json()
+            if isinstance(result, dict) and result.get("r") == 0:
+                return True, "豆瓣状态已更新"
+            return False, str(result)
+        except Exception as exc:  # noqa: BLE001
+            return False, str(exc)
 
     @classmethod
     @lru_cache_with_ttl(maxsize=10, ttl=3600)

@@ -1,6 +1,6 @@
 """
 DoubanSync Plugin v2
-同步豆瓣在看、想看、看过记录，自动添加订阅或搜索下载
+同步豆瓣在看、想看、看过记录，并自动添加订阅
 """
 
 import contextlib
@@ -18,7 +18,6 @@ from app.plugin_framework.context import PluginContext
 from app.services.downloader_core import DownloaderCore
 from app.services.search_service import Searcher
 from app.services.subscribe_service import SubscribeService
-from app.services.web.utils import get_mediainfo_from_id
 from app.utils.json_utils import JsonUtils
 
 _lock = Lock()
@@ -53,14 +52,24 @@ class DoubanSyncPlugin:
     def _get_config(self):
         return self.ctx.get_config() or {}
 
+    def _clear_rss_cache(self):
+        users = self._get_config().get("users", "")
+        if isinstance(users, str):
+            users = users.split(",")
+        for user in users:
+            if user:
+                self._cache.delete(self._cache_key("rss", str(user).strip()))
+
     def on_enable(self):
         self.ctx.info("豆瓣同步插件已启用")
+        self.ctx.register_api("subscribe", self._api_subscribe)
         self._start_service()
 
     def on_disable(self):
         self.ctx.info("豆瓣同步插件已禁用")
         self._event.set()
         self._stop_service()
+        self.ctx.unregister_all_apis()
 
     def on_hook(self, event, data):
         if event == "plugin.config_changed":
@@ -126,10 +135,11 @@ class DoubanSyncPlugin:
         users = config.get("users", "")
         types = config.get("types", "")
         sync_type = config.get("sync_type", "0")
-        days = config.get("days", 0)
-        config.get("cookie", "")
-        auto_search = config.get("auto_search", False)
+        days = config.get("days", 30)
+        cookie = config.get("cookie", "")
+        self._douban.set_cookie(cookie)
         auto_rss = config.get("auto_rss", False)
+        recent_days = int(config.get("recent_days") or 7)
 
         if not users or not types:
             self.ctx.info("豆瓣配置：用户ID或同步类型未配置")
@@ -162,7 +172,7 @@ class DoubanSyncPlugin:
             if sync_type != "1":
                 self._sync_full_user(user, user_name, type_list, days, douban_ids)
             else:
-                self._sync_rss_user(user, user_name, type_list, days, douban_ids)
+                self._sync_rss_user(user, user_name, type_list, recent_days, douban_ids)
 
         self.ctx.info(f"所有用户解析完成，共获取到 {len(douban_ids)} 个媒体")
 
@@ -170,7 +180,14 @@ class DoubanSyncPlugin:
         for doubanid, info in douban_ids.items():
             if self._event.is_set():
                 return
-            self._process_douban_media(doubanid, info, auto_search, auto_rss, history_data)
+            self._process_douban_media(doubanid, info, auto_rss, history_data)
+        reconcile_days = recent_days if sync_type == "1" else days
+        if douban_ids and reconcile_days and int(reconcile_days) > 0:
+            self._reconcile_removed(
+                history_data,
+                {str(item) for item in douban_ids},
+                int(reconcile_days),
+            )
         self._save_history(history_data)
 
         self.ctx.info("豆瓣数据同步完成")
@@ -234,13 +251,14 @@ class DoubanSyncPlugin:
                     self.ctx.error(f"{user_name or user} 第 {page} 页解析出错：{e}")
                     break
 
-    def _sync_rss_user(self, user, user_name, type_list, days, douban_ids):
+    def _sync_rss_user(self, user, user_name, type_list, recent_days, douban_ids):
         cache_key = self._cache_key("rss", user)
         all_items = self._cache.get(cache_key)
         if all_items is None:
             all_items = self._douban.get_latest_douban_interests(dtype="all", userid=user, wait=True)
             if all_items is not None:
-                self._cache.set(cache_key, all_items, ttl=self._cache_ttl)
+                rss_ttl = max(60, int(self._get_config().get("rss_interval") or 300))
+                self._cache.set(cache_key, all_items, ttl=min(self._cache_ttl, rss_ttl))
         if not all_items:
             return
         for mtype in type_list:
@@ -250,7 +268,7 @@ class DoubanSyncPlugin:
                 if not date:
                     continue
                 mark_date = datetime.strptime(date, "%Y-%m-%d")
-                if days and int(days) > 0 and (datetime.now() - mark_date).days >= int(days):
+                if recent_days > 0 and (datetime.now() - mark_date).days > recent_days:
                     continue
                 doubanid = item.get("id")
                 if str(doubanid).isdigit():
@@ -258,7 +276,7 @@ class DoubanSyncPlugin:
                     if doubanid not in douban_ids:
                         douban_ids[doubanid] = {"user_name": user_name}
 
-    def _process_douban_media(self, doubanid, info, auto_search, auto_rss, history_data):
+    def _process_douban_media(self, doubanid, info, auto_rss, history_data):
         cache_key = self._cache_key("detail", str(doubanid))
         douban_info = self._cache.get(cache_key)
         if douban_info is None:
@@ -289,6 +307,7 @@ class DoubanSyncPlugin:
                         ),
                         "imdbid": (record.get("extra") or {}).get("douban.imdb"),
                         "media_type": record.get("media_type"),
+                        "content_profile": record.get("content_profile"),
                     }
                     self._cache.set(cache_key, douban_info, ttl=self._cache_ttl)
         if not douban_info:
@@ -308,6 +327,7 @@ class DoubanSyncPlugin:
         mi.vote_average = float(rating.get("douban") or rating.get("value") or 0)
         mi.imdb_id = str(douban_info.get("imdbid") or "")
         mi.user_name = info.get("user_name")
+        mi.content_profile = str(douban_info.get("content_profile") or "default")
 
         history = history_data.get(str(doubanid))
         if history and history.get("state") != "NEW":
@@ -315,76 +335,19 @@ class DoubanSyncPlugin:
             return
 
         try:
-            if auto_search:
-                self.ctx.info(f"{doubanid} {mi.get_name()} 开始自动搜索...")
-                self._auto_search_media(mi, auto_rss, history_data)
+            if auto_rss:
+                self.ctx.info(f"{doubanid} {mi.get_name()} 开始自动订阅...")
+                self._auto_subscribe_media(mi, history_data=history_data)
             else:
-                if auto_rss:
-                    self.ctx.info(f"{doubanid} {mi.get_name()} 开始自动订阅...")
-                    self._auto_subscribe_media(mi, state="R", history_data=history_data)
+                if history:
+                    self.ctx.info(f"{doubanid} {mi.get_name()} 已存在NEW记录，跳过")
                 else:
-                    if history:
-                        self.ctx.info(f"{doubanid} {mi.get_name()} 已存在NEW记录，跳过")
-                    else:
-                        self.ctx.info(f"{doubanid} {mi.get_name()} 记录到历史")
-                        self._apply_history_update(mi, "NEW", history_data)
+                    self.ctx.info(f"{doubanid} {mi.get_name()} 记录到历史")
+                    self._apply_history_update(mi, "NEW", history_data)
         except Exception as e:
             self.ctx.error(f"{doubanid} {mi.get_name()} 处理失败：{e}")
 
-    def _auto_search_media(self, media_info, auto_rss, history_data):
-        try:
-            mediainfo = get_mediainfo_from_id(
-                mtype=media_info.type,
-                mediaid=f"DB:{media_info.douban_id}",
-                wait=True,
-            )
-            if not mediainfo or not mediainfo.provider_data:
-                self.ctx.warn(f"{media_info.get_name()} 未查询到媒体信息")
-                self._apply_history_update(media_info, "FAILED", history_data)
-                return
-
-            exist_flag, no_exists, _ = self._downloader.check_exists_medias(meta_info=mediainfo)
-            if exist_flag:
-                self.ctx.info(f"{mediainfo.title} 已存在")
-                self._apply_history_update(mediainfo, "DOWNLOADED", history_data)
-                return
-
-            if not auto_rss:
-                self.ctx.info(f"{mediainfo.title} 开始自动搜索...")
-                search_result, no_exists, search_count, download_count = self._searcher.search_one_media(
-                    media_info=mediainfo,
-                    in_from=SearchType.DB,
-                    no_exists=no_exists,
-                    user_name=mediainfo.user_name,
-                )
-                if search_result:
-                    self._apply_history_update(mediainfo, "DOWNLOADED", history_data)
-                else:
-                    self.ctx.warn(f"{mediainfo.title} 搜索无结果")
-                    self._apply_history_update(mediainfo, "SEARCH_FAILED", history_data)
-            else:
-                self.ctx.info(f"{mediainfo.title} 更新到订阅中...")
-                code, msg, _ = self._subscribe.add_rss_subscribe(
-                    mtype=mediainfo.type,
-                    name=mediainfo.title,
-                    year=mediainfo.year,
-                    channel="auto",
-                    mediaid=f"DB:{mediainfo.douban_id}",
-                    in_from=SearchType.DB.value,
-                )
-                self.ctx.info(f"订阅返回 code={code}, msg={msg}")
-                if code == 0 or code == 9:
-                    self._apply_history_update(mediainfo, "RSS", history_data)
-                else:
-                    self.ctx.error(f"{mediainfo.title} 添加订阅失败：{msg}")
-                    self._apply_history_update(mediainfo, "RSS_FAILED", history_data)
-        except Exception as e:
-            self.ctx.error(f"_auto_search_media 内部异常: {e}")
-            self.ctx.error(traceback.format_exc())
-            with contextlib.suppress(Exception):
-                self._apply_history_update(media_info, "FAILED", history_data)
-
-    def _auto_subscribe_media(self, media_info, state="R", history_data=None):
+    def _auto_subscribe_media(self, media_info, history_data=None):
         self.ctx.info(f"{media_info.get_name()} 更新到订阅中...")
         try:
             result = self._subscribe.add_rss_subscribe(
@@ -392,7 +355,10 @@ class DoubanSyncPlugin:
                 name=media_info.get_name(),
                 year=media_info.year,
                 channel="auto",
-                mediaid=f"DB:{media_info.douban_id}",
+                metadata_ref=f"douban:{media_info.douban_id}",
+                provider="douban",
+                content_profile=getattr(media_info, "content_profile", None) or "default",
+                image=media_info.poster_path,
                 in_from=SearchType.DB.value,
             )
             self.ctx.info(f"订阅返回 result={result}")
@@ -401,12 +367,33 @@ class DoubanSyncPlugin:
             if code == 0 or code == 9:
                 self.ctx.info("code 匹配，准备调用 _update_history")
                 self._apply_history_update(media_info, "RSS", history_data or {})
+                self._post_subscribe_douban_status(str(media_info.douban_id), media_info.type)
                 self.ctx.info("_update_history 调用完成")
             else:
                 self.ctx.error(f"{media_info.get_name()} 添加订阅失败：{msg}")
         except Exception as e:
             self.ctx.error(f"_auto_subscribe_media 内部异常: {e}")
             self.ctx.error(traceback.format_exc())
+
+    def _reconcile_removed(self, history_data: dict, current_ids: set[str], days: int) -> None:
+        """近期窗口内删除已从豆瓣移除的记录；窗口外保留归档。"""
+        now = datetime.now()
+        current_time = now.strftime("%Y-%m-%d %H:%M:%S")
+        for douban_id, record in list(history_data.items()):
+            if str(douban_id) in current_ids:
+                record["last_seen"] = current_time
+                continue
+            seen_text = record.get("last_seen") or record.get("add_time")
+            if not seen_text:
+                continue
+            try:
+                seen_at = datetime.strptime(str(seen_text), "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                continue
+            if (now - seen_at).days > days:
+                continue
+            history_data.pop(douban_id, None)
+            self.ctx.info(f"豆瓣已移除记录，同步删除历史：{record.get('name') or douban_id}")
 
     def _get_history(self, douban_id: str | None = None) -> Any:
         data = self._load_history()
@@ -453,7 +440,87 @@ class DoubanSyncPlugin:
             "image": image,
             "state": state,
             "add_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "last_seen": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         }
+
+    def _post_subscribe_douban_status(self, douban_id: str, media_type) -> tuple[bool, str]:
+        config = self._get_config()
+        mode = str(config.get("post_subscribe_status") or "auto")
+        if mode == "none":
+            return True, "不修改豆瓣状态"
+        if mode not in {"auto", "do", "collect"}:
+            mode = "auto"
+        interest = mode
+        if mode == "auto":
+            interest = "do" if media_type == ProviderMediaType.SERIES else "collect"
+        ok, msg = self._douban.set_interest(str(douban_id), interest)
+        label = "在看" if interest == "do" else "看过"
+        self._clear_rss_cache()
+        if ok:
+            self.ctx.info(f"[doubansync] 豆瓣状态已更新为{label}: {douban_id}")
+            return True, f"豆瓣状态已更新为{label}"
+        self.ctx.warn(f"[doubansync] 豆瓣状态更新失败({label}): {msg}")
+        return False, msg
+
+    def _api_subscribe(self, params: dict) -> dict:
+        douban_id = str(params.get("douban_id") or "").strip()
+        if not douban_id.isdigit():
+            return {"success": False, "message": "无效的豆瓣 ID"}
+
+        history = self._get_history(douban_id) or {}
+        state = history.get("state")
+        if state == "DOWNLOADED":
+            return {"success": True, "state": "DOWNLOADED", "message": "订阅完成"}
+        if state == "RSS":
+            return {"success": True, "state": "RSS", "message": "已订阅"}
+
+        gateway = getattr(self.ctx, "metadata_gateway", None)
+        if gateway is None:
+            return {"success": False, "message": "元数据网关不可用"}
+        record = gateway.lookup("douban", douban_id)
+        if not record or not str(record.get("title") or "").strip():
+            return {"success": False, "message": "未解析到可用元数据"}
+
+        title = str(record.get("title")).strip()
+        year = record.get("year") or ""
+        media_type = ProviderMediaType.from_value(str(record.get("media_type") or ""))
+        if media_type == ProviderMediaType.UNKNOWN:
+            media_type = (
+                ProviderMediaType.SERIES
+                if str(history.get("type") or "").lower() in {"tv", "series"}
+                else ProviderMediaType.MOVIE
+            )
+        content_profile = str(record.get("content_profile") or "default")
+        image = next(
+            (item.get("url") for item in (record.get("images") or {}).get("poster", [])),
+            "",
+        )
+
+        result = self._subscribe.add_rss_subscribe(
+            mtype=media_type,
+            name=title,
+            year=year,
+            channel="auto",
+            metadata_ref=f"douban:{douban_id}",
+            provider="douban",
+            content_profile=content_profile,
+            image=image,
+            in_from=SearchType.DB.value,
+        )
+        code, msg, _ = result
+        if code not in (0, 9):
+            return {"success": False, "message": msg or "添加订阅失败"}
+
+        data = self._load_history()
+        record_history = data.get(douban_id)
+        if record_history:
+            record_history["state"] = "RSS"
+            self._save_history(data)
+        status_ok, status_msg = self._post_subscribe_douban_status(douban_id, media_type)
+        message = msg or "订阅成功"
+        if not status_ok:
+            message = f"{message}；豆瓣状态更新失败：{status_msg}"
+        return {"success": True, "state": "RSS", "message": message}
 
     def delete_history(self, douban_id: str) -> bool:
         data = self._load_history()

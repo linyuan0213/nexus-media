@@ -1861,6 +1861,7 @@ class MetadataService:
                     "provider_media_types": sorted(item.value for item in descriptor.provider_media_types),
                     "media_kinds": sorted(item.value for item in descriptor.media_kinds),
                     "content_profiles": sorted(descriptor.content_profiles),
+                    "ref_prefixes": sorted(descriptor.ref_prefixes),
                     "visibility": descriptor.visibility,
                     "required_permission": descriptor.required_permission,
                     "source_tiers": sorted(str(item) for item in descriptor.source_tiers),

@@ -35,6 +35,24 @@ _CN_TAG_PREFIX_RE = re.compile(r"^(?:官方中字|中文字幕|中文字|中字|
 # 命中置信度低于该值告警（canary：与 IdentityResolver._LOW_CONFIDENCE_WARN 一致）
 _LOW_CONFIDENCE_WARN = 0.65
 
+_AUDIO_RESOURCE_HINTS = (
+    "有声读物",
+    "有声书",
+    "广播剧",
+    ".m4b",
+    ".mp3",
+    ".flac",
+    ".ape",
+)
+
+
+def _is_audio_resource(name: str, labels: object, description: object) -> bool:
+    """识别音频/有声书资源，避免电影搜索把演播音频当成视频资源。"""
+    text = f"{name or ''} {labels or ''} {description or ''}".lower()
+    if any(hint in text for hint in _AUDIO_RESOURCE_HINTS):
+        return True
+    return "演播" in text and ("aac" in text or "m4b" in text)
+
 
 def _strip_cn_tag_prefix(name: str) -> str:
     """剥除中文名前的字幕/配音标签，剥空时返回原名"""
@@ -66,7 +84,7 @@ class ResultFilter:
         self._rule_cache_ts = 0.0
         try:
             self._rule_cache_ttl = float((settings.get("filter") or {}).get("rule_cache_ttl", 30) or 0)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             self._rule_cache_ttl = 30.0
 
     def clear_cache(self):
@@ -686,6 +704,13 @@ class ResultFilter:
                 download_volume_factor=downloadvolumefactor,
                 labels=labels,
             )
+
+            target_type = filter_args.get("type")
+            target_type_value = target_type.value if hasattr(target_type, "value") else str(target_type or "")
+            if target_type_value in {"movie", "tv", "anime"} and _is_audio_resource(torrent_name, labels, description):
+                log.info(f"[ResultFilter]{torrent_name} 是音频/有声书资源，不匹配 {target_type_value}")
+                stats.index_rule_fail += 1
+                continue
 
             if mi.type == ProviderMediaType.SERIES and filter_args.get("type") == ProviderMediaType.MOVIE:
                 log.info(
