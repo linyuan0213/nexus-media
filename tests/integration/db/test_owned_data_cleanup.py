@@ -8,6 +8,7 @@ from app.db.models import (
     RBACUserChannel,
     RBACUserSite,
     SubscribeMovies,
+    SubscribeTvEpisodeItem,
     SubscribeTvEpisodes,
     SubscribeTvs,
 )
@@ -58,7 +59,8 @@ class TestOwnedDataCleanup:
         db_session.commit()
         # 剧集进度按父订阅 RSSID 关联
         db_session.add(SubscribeTvs(ID=99, NAME="T2", USER_ID=7))
-        db_session.add(SubscribeTvEpisodes(RSSID="99", EPISODES="[]", USER_ID=None))
+        db_session.add(SubscribeTvEpisodes(RSSID="99", USER_ID=None))
+        db_session.add(SubscribeTvEpisodeItem(RSSID="99", EPISODE=1))
         db_session.commit()
 
         cleaner = _bind_session(OwnedDataCleaner(), db_session)
@@ -69,6 +71,7 @@ class TestOwnedDataCleanup:
             assert db_session.query(model).count() == 0, model
         # 剧集进度随父订阅删除
         assert db_session.query(SubscribeTvEpisodes).count() == 0
+        assert db_session.query(SubscribeTvEpisodeItem).count() == 0
         # 下载历史保留但归属置空
         assert db_session.query(DOWNLOADHISTORY).count() == 1
         assert db_session.query(DOWNLOADHISTORY).first().USER_ID is None
