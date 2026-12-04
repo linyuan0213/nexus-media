@@ -281,3 +281,6 @@ __all__ = [
     # 分布式锁
     "DISTRIBUTEDLOCK",
 ]
+
+# 兼容旧测试/插件导入
+TRANSFERHISTORY = TRANSFERLEDGER
