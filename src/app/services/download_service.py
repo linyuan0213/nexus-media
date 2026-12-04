@@ -352,7 +352,7 @@ class DownloadService:
                     if os.path.exists(tmp_file):
                         os.remove(tmp_file)
                         log.debug(f"[Web]已删除上传的临时文件: {tmp_file}")
-                except (DomainError, ServiceError):
+                except DomainError, ServiceError:
                     raise
                 except Exception as e:
                     log.warn(f"[Web]删除上传的临时文件失败: {tmp_file}, {e!s}")
@@ -391,7 +391,7 @@ class DownloadService:
             downloader_conf = None
             try:
                 downloader_conf = self._downloader.get_downloader_conf(did)
-            except (DomainError, ServiceError):
+            except DomainError, ServiceError:
                 raise
             except Exception:
                 downloader_conf = None
@@ -412,7 +412,7 @@ class DownloadService:
                 continue
             try:
                 progress_list = _client.get_downloading_progress(ids=ids)
-            except (DomainError, ServiceError):
+            except DomainError, ServiceError:
                 raise
             except Exception:
                 progress_list = None
@@ -457,14 +457,16 @@ class DownloadService:
                             "size": progress.get("size", ""),
                             "downloader_id": did,
                             "downloader_name": downloader_name,
+                            "downloader_color": getattr(type(_client), "color", "") or "",
                             "client_id": downloader_conf.get("type") if downloader_conf else "",
                             "save_path": task.save_path,
+                            "site": task.site or "",
                             "labels": progress.get("labels", []),
                             "category": progress.get("category", ""),
                             "content_profile": getattr(task, "content_profile", "") or "",
                         }
                     )
-                except (DomainError, ServiceError):
+                except DomainError, ServiceError:
                     raise
                 except Exception as e:
                     log.error(f"[DownloadService]处理任务 {task.download_id} 失败：{e}")
@@ -473,7 +475,7 @@ class DownloadService:
         if active_ids:
             try:
                 self._download_history_repo.batch_update_state([(did, tid, "downloading") for did, tid in active_ids])
-            except (DomainError, ServiceError):
+            except DomainError, ServiceError:
                 raise
             except Exception as e:
                 log.debug(f"[DownloadService]批量更新任务状态失败：{e}")
@@ -482,7 +484,7 @@ class DownloadService:
         if completed_ids:
             try:
                 self._download_history_repo.batch_update_state([(did, tid, "completed") for did, tid in completed_ids])
-            except (DomainError, ServiceError):
+            except DomainError, ServiceError:
                 raise
             except Exception as e:
                 log.debug(f"[DownloadService]批量标记任务完成失败：{e}")
@@ -498,7 +500,7 @@ class DownloadService:
             return
         try:
             value = max(0, min(100, int(float(progress))))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return
         key = str(getattr(task, "download_id", "") or getattr(task, "id", "") or "")
         last = self._progress_reported.get(key)

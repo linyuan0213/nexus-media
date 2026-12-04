@@ -22,6 +22,17 @@ class JobRegistry:
         self._core = core
 
     @staticmethod
+    def _dedupe_seconds(task: object) -> int:
+        """按任务周期计算去重窗口：interval 取半周期，cron 默认 60 秒。"""
+        trigger = str(getattr(task, "trigger", "interval") or "interval")
+        if trigger != "interval":
+            return 60
+        total = int(getattr(task, "hours", 0) or 0) * 3600
+        total += int(getattr(task, "minutes", 0) or 0) * 60
+        total += int(getattr(task, "seconds", 0) or 0)
+        return max(1, total // 2)
+
+    @staticmethod
     def _wrap_with_lock(func, job_id: str, lock_ttl: int = 300):
         """包装任务函数，执行前获取分布式锁，执行后释放锁。"""
         if func is None:
@@ -128,7 +139,7 @@ class JobRegistry:
             log.info(f"任务已添加: {task_config.job_id} (jobstore={task_config.jobstore})")
             return job
 
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception as e:
             log.error(f"添加任务失败: {e}")
@@ -165,7 +176,7 @@ class JobRegistry:
                 self._core._scheduler.print_jobs(jobstore=jobstore)
             else:
                 self._core._scheduler.print_jobs()
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception as e:
             log.error(f"打印任务列表失败: {e}")
@@ -190,7 +201,7 @@ class JobRegistry:
                 self._core._scheduler.remove_all_jobs()
                 log.info("已移除所有任务")
             return True
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception as e:
             log.error(f"移除任务失败: {e}")
@@ -213,7 +224,7 @@ class JobRegistry:
                 return self._core._scheduler.get_jobs(jobstore=jobstore)
             else:
                 return self._core._scheduler.get_jobs()
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception as e:
             log.error(f"获取任务列表失败: {e}")
@@ -234,7 +245,7 @@ class JobRegistry:
 
         try:
             return self._core._scheduler.get_job(job_id=job_id, jobstore=jobstore)
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception as e:
             log.error(f"获取任务 {job_id} 失败: {e}")
@@ -265,7 +276,7 @@ class JobRegistry:
         except JobLookupError:
             log.debug(f"任务 {job_id} 不存在，无需移除")
             return True
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception as e:
             log.error(f"移除任务 {job_id} 失败: {e}")
@@ -290,7 +301,7 @@ class JobRegistry:
             job.pause()
             log.info(f"任务已暂停: {job_id}")
             return True
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception as e:
             log.error(f"暂停任务 {job_id} 失败: {e}")
@@ -317,7 +328,7 @@ class JobRegistry:
             self._core._retry_manager._clear_retry_count(job_id)
             log.info(f"任务已恢复: {job_id}")
             return True
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception as e:
             log.error(f"恢复任务 {job_id} 失败: {e}")
@@ -343,7 +354,7 @@ class JobRegistry:
             job.modify(**changes)
             log.info(f"任务已修改: {job_id}, 变更: {changes}")
             return True
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception as e:
             log.error(f"修改任务 {job_id} 失败: {e}")
@@ -367,7 +378,7 @@ class JobRegistry:
 
         try:
             return self._core._scheduler.reschedule_job(job_id, jobstore=jobstore, trigger=trigger, **trigger_args)
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception as e:
             log.error(f"重新调度任务 {job_id} 失败: {e}")

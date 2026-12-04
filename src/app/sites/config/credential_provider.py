@@ -93,13 +93,13 @@ def resolve_spa_credentials(site: Any, user_config: dict | None = None) -> SpaCr
         local_storage = static_storage
     token = _first_text(
         local_storage,
-        ("pig_token", "auth", "token", "access_token", "accessToken"),
+        ("pig_token", "pt_token", "auth", "token", "access_token", "accessToken"),
     )
     if not token:
         token = str(static.get("bearer_token") or static.get("token") or "")
     visitor = _first_text(
         local_storage,
-        ("pig_visitorid", "visitorId", "visitor_id"),
+        ("pig_visitorid", "pt_visitorid", "visitorId", "visitor_id"),
     ) or str(static.get("visitor_id") or "")
     cookie = str(static.get("cookie") or "") or cookie
     source = "cookiecloud" if local_storage or cookie else ("manual" if static else "")

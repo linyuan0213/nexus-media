@@ -58,12 +58,24 @@ class ICustomWordGroupRepository(Protocol):
         """查询自定义识别词组"""
         ...
 
-    def is_custom_word_group_existed(self, tmdbid: int | None = None, gtype: int | None = None) -> bool:
+    def is_custom_word_group_existed(
+        self, tmdbid: int | None = None, gtype: int | None = None, identity_id: str | None = None
+    ) -> bool:
         """查询自定义识别词组是否存在"""
         ...
 
     def insert_custom_word_groups(
-        self, title: str, year: str, gtype: int, tmdbid: int, season_count: int, note: str | None = None
+        self,
+        title: str,
+        year: str,
+        gtype: int,
+        tmdbid: int,
+        season_count: int,
+        note: str | None = None,
+        identity_id: str | None = None,
+        anchor_provider: str | None = None,
+        anchor_external_id: str | None = None,
+        content_profile: str | None = None,
     ) -> bool:
         """增加自定义识别词组"""
         ...

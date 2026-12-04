@@ -17,25 +17,32 @@ lock = Lock()
 
 
 class DouBan:
-    def __init__(self, doubanapi=None, doubanweb=None):
+    def __init__(self, doubanapi=None, doubanweb=None, cookie: str | None = None):
         self._movie_num = 20
         self._tv_num = 20
         self.doubanapi = doubanapi or DoubanApi()
         self.doubanweb = doubanweb or DoubanWeb()
-        self.cookie = None
+        self.cookie = cookie or None
         self.message = None
+        if not self.cookie:
+            self._refresh_anonymous_cookie()
+
+    def _refresh_anonymous_cookie(self):
         try:
-            res = HttpClient(config=HttpClientConfig(timeout=5)).get("https://www.douban.com/", raise_for_status=False)
+            res = HttpClient(
+                config=HttpClientConfig(
+                    timeout=5,
+                    default_headers={"User-Agent": DoubanWeb._user_agent},
+                )
+            ).get("https://www.douban.com/", raise_for_status=False)
             self.cookie = StringUtils.str_from_cookiejar(res.cookies)
         except Exception as err:
             ExceptionUtils.exception_traceback(err)
             log.warn(f"[Douban]获取cookie失败：{format(err)}")
-        try:
-            res = HttpClient(config=HttpClientConfig(timeout=5)).get("https://www.douban.com/", raise_for_status=False)
-            self.cookie = StringUtils.str_from_cookiejar(res.cookies)
-        except Exception as err:
-            ExceptionUtils.exception_traceback(err)
-            log.warn(f"[Douban]获取cookie失败：{format(err)}")
+
+    def set_cookie(self, cookie: str | None):
+        if cookie:
+            self.cookie = cookie
 
     def get_douban_detail(self, doubanid, mtype=None, wait=False):
         """
@@ -187,6 +194,11 @@ class DouBan:
         for web_info in web_infos:
             web_info["id"] = web_info.get("url").split("/")[-2]
         return web_infos
+
+    def set_interest(self, doubanid: str, interest: str) -> tuple[bool, str]:
+        if not self.doubanweb:
+            return False, "豆瓣客户端未初始化"
+        return self.doubanweb.set_interest(self.cookie or "", doubanid, interest)
 
     def get_user_info(self, userid, wait=False):
         if not self.doubanweb:

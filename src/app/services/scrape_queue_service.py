@@ -327,7 +327,7 @@ class ScrapeQueueService:
                     payload=MediaEpisodeTransferredPayload(
                         tmdb_id=str(media.tmdb_id or ""),
                         title=str(media.title or ""),
-                        season=media.get_season_seq(),
+                        season_number=media.begin_season,
                         episodes=media.get_episode_list(),
                         total_episodes=media.total_episodes,
                         media_type=media.type.value if media.type else None,

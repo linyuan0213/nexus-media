@@ -30,10 +30,10 @@ class SeasonEpisodesResultDTO:
 
 @dataclass
 class MediaSearchResultDTO:
-    """搜索结果分组结果"""
+    """搜索结果：媒体卡片 + 数字季集 + 扁平种子 + facet."""
 
     total: int = 0
-    result: dict | None = None
+    items: list[dict] | None = None
 
 
 @dataclass
@@ -78,6 +78,9 @@ class TransferMediaDTO:
     tmdb_id: int | str
     year: str
     season_episode: str
+    season_number: int | None = None
+    episode_number: int | None = None
+    episode_end: int | None = None
     poster: str = ""
     identity_id: str | None = None
     anchor_provider: str | None = None

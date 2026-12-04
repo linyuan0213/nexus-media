@@ -10,6 +10,7 @@ HTML 站点搜索器
 """
 
 import re
+import time
 from copy import deepcopy
 from typing import Any
 from urllib.parse import quote
@@ -25,10 +26,12 @@ from app.infrastructure.chrome.diagnostics import capture_failure_screenshot
 from app.infrastructure.chrome.site_lock import site_serial
 from app.infrastructure.chrome.task import browser_task
 from app.infrastructure.http import CookieAuth, HttpClient, HttpClientConfig
+from app.services.browser_identity_service import resolve_local_site_request_headers, resolve_site_identity
 from app.sites.config.site_definition import SiteDefinition
 from app.sites.http import site_rate_limit
 from app.sites.search.api_searcher import ApiSiteSearcher
 from app.sites.search.searchers import _TRANSFORMS, _css_to_xpath, _resolve_jinja
+from app.sites.search.timeouts import site_request_timeout
 from app.utils.browser_mode import browser_site_key, build_browser_mode, get_chrome_server_url
 from app.utils.config_tools import get_proxies
 
@@ -64,7 +67,13 @@ class HtmlSiteSearcher:
         if not url:
             return []
 
-        html_text = self._fetch_html(url)
+        budget = site_request_timeout()
+        deadline = time.monotonic() + budget
+
+        def remaining() -> float:
+            return max(5.0, deadline - time.monotonic())
+
+        html_text = self._fetch_html(url, timeout=max(1, int(remaining())))
         if html_text and is_challenge(html_text):
             BROWSER_METRICS.record_challenge("unknown", solved=False)
         result = self._parse_html(html_text, is_browse=is_browse) if html_text else []
@@ -199,6 +208,19 @@ class HtmlSiteSearcher:
                 url += f"{'&' if '?' in url else '?'}page={int(page) + 1}"
         return url
 
+    def _browse_url(self) -> str:
+        """站点列表页地址：部分 NexusPHP 要求先在列表页完成搜索人机验证."""
+        cfg = self._site.html
+        browse_cfg = self._cfg_get(cfg, "browse") or {}
+        path = self._cfg_get(browse_cfg, "path", "") or ""
+        if not path:
+            search_cfg = self._cfg_get(cfg, "search", {}) or {}
+            paths = self._cfg_get(search_cfg, "paths", []) or []
+            if paths and isinstance(paths[0], dict):
+                path = paths[0].get("path", "") or ""
+        path = (path or "torrents.php").split("?")[0].lstrip("/")
+        return f"{self._domain().rstrip('/')}/{path}"
+
     def _browser_form_search(self, keyword: str) -> str | None:
         """浏览器过盾后重新提交搜索链接，返回结果页 HTML（站点搜索受 CF 保护）."""
         if not keyword or not self._user_config.get("chrome"):
@@ -210,12 +232,18 @@ class HtmlSiteSearcher:
         search_url = self._build_url(keyword, 0, None, None)
         if not search_url:
             return None
+        deadline = time.monotonic() + site_request_timeout()
+
+        def remaining() -> float:
+            return max(5.0, deadline - time.monotonic())
+
         # 先用站点首页触发/完成挑战，再在同一会话加载真实搜索 URL。
         base_url = f"{domain.rstrip('/')}/"
         proxies = get_proxies() if self._user_config.get("proxy") else None
         proxy_url = proxies.get("http") if isinstance(proxies, dict) else None
         browser_cfg = build_browser_mode(
             site_info={
+                **self._user_config,
                 "chrome": True,
                 "ua": self._user_config.get("ua"),
                 "browser_render": True,
@@ -224,10 +252,11 @@ class HtmlSiteSearcher:
             site_key=browser_site_key(self._user_config, domain),
             proxy_url=proxy_url,
             render_html=True,
+            identity=resolve_site_identity(self._user_config, user_id=self._user_config.get("user_id")),
         )
         session_id = browser_cfg.session_key if browser_cfg and browser_cfg.session_key else domain
         fp_profile_id = browser_cfg.fp_profile_id if browser_cfg else None
-        fingerprint = browser_cfg.fingerprint_profile if browser_cfg else "stealth"
+        fingerprint = browser_cfg.fingerprint_profile if browser_cfg else "native"
         cookie = self._user_config.get("cookie") or ""
 
         def _accept_results(html_text: str | None) -> str | None:
@@ -257,14 +286,14 @@ class HtmlSiteSearcher:
             with browser_task(
                 session_id,
                 server_url=server,
-                user_agent=self._user_config.get("ua"),
+                user_agent=browser_cfg.user_agent if browser_cfg else None,
                 proxy_url=proxy_url,
                 fp_profile_id=fp_profile_id,
                 fingerprint=fingerprint,
                 persist=True,
-                navigate_timeout=180,
-                challenge_timeout=180,
-                timeout=180,
+                navigate_timeout=max(1, int(remaining())),
+                challenge_timeout=max(1, int(remaining())),
+                timeout=max(1, int(remaining())),
                 operation_context=operation,
             ) as task:
                 session = task.session
@@ -279,16 +308,38 @@ class HtmlSiteSearcher:
                         return reused
                     # 首页触发挑战，再在同一临时页请求搜索 URL；页面退出自动关闭 tab。
                     with task.page(base_url, cookie=cookie) as page:
-                        page.load(search_url, cookie=cookie)
-                        accepted = _accept_results(page.html())
+                        page.load(search_url, cookie=cookie, timeout=max(1, int(remaining())))
+                        search_html = page.html() or ""
+                        accepted = _accept_results(search_html)
                         if accepted:
                             log.info(f"[HtmlSiteSearcher]{self._site.name} 过盾后搜索成功")
                             return accepted
+                        # 观众等 NexusPHP 新主题：搜索页会提示“请返回种子列表页
+                        # 重新进行验证”，验证组件只在列表页，必须先在列表页过盾。
+                        need_list_verify = (
+                            "人机验证" in search_html
+                            or "验证接口超时" in search_html
+                            or not has_pending_turnstile(search_html)
+                        )
+                        if need_list_verify:
+                            list_url = self._browse_url()
+                            page.load(list_url, cookie=cookie, timeout=max(1, int(remaining())))
+                            list_html = page.html() or ""
+                            if has_pending_turnstile(list_html) or "turnstile" in list_html.lower():
+                                try:
+                                    page.turnstile(timeout=max(1, int(min(90.0, remaining()))))
+                                except Exception as e:  # noqa: BLE001
+                                    log.debug(f"[HtmlSiteSearcher]{self._site.name} 列表页 Turnstile 失败: {e}")
+                                page.load(search_url, cookie=cookie, timeout=max(1, int(remaining())))
+                                accepted = _accept_results(page.html())
+                                if accepted:
+                                    log.info(f"[HtmlSiteSearcher]{self._site.name} 列表页过盾后搜索成功")
+                                    return accepted
                         try:
-                            page.turnstile(timeout=8)
+                            page.turnstile(timeout=max(1, int(min(90.0, remaining()))))
                         except Exception as e:  # noqa: BLE001
                             log.debug(f"[HtmlSiteSearcher]{self._site.name} Turnstile 处理失败: {e}")
-                        page.load(search_url, cookie=cookie)
+                        page.load(search_url, cookie=cookie, timeout=max(1, int(remaining())))
                         return _accept_results(page.html())
         except Exception as e:  # noqa: BLE001
             log.warn(f"[HtmlSiteSearcher]{self._site.name} 浏览器搜索失败: {e}")
@@ -296,12 +347,22 @@ class HtmlSiteSearcher:
                 capture_failure_screenshot(task.session, operation, "search_browser_error")
             return None
 
-    def _fetch_html(self, url, force_browser: bool = False):
+    def _fetch_html(self, url, force_browser: bool = False, timeout: float | None = None):
         cookie = self._user_config.get("cookie", "")
         headers = {}
         ua = self._user_config.get("ua", "")
         if ua:
             headers["User-Agent"] = ua
+        try:
+            headers.update(
+                resolve_local_site_request_headers(
+                    self._user_config,
+                    user_id=self._user_config.get("user_id"),
+                    site_type="html",
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.debug(f"[HtmlSiteSearcher]{self._site.name} 同步直连指纹请求头失败: {exc}")
         proxies = get_proxies() if self._user_config.get("proxy") else None
         proxy_url = proxies.get("http") if proxies else None
         engine = self._site_engine
@@ -316,7 +377,11 @@ class HtmlSiteSearcher:
             client = None
             try:
                 client = HttpClient(
-                    config=HttpClientConfig(proxy_url=proxy_url, browser=with_browser),
+                    config=HttpClientConfig(
+                        proxy_url=proxy_url,
+                        browser=with_browser,
+                        timeout=timeout or site_request_timeout(),
+                    ),
                     rate_limiter=rate_limiter_engine,
                 )
                 res = client.get(url=url, headers=headers, auth=CookieAuth(cookie) if cookie else None, **rl_kwargs)
@@ -347,6 +412,7 @@ class HtmlSiteSearcher:
                 return html
             browser = build_browser_mode(
                 site_info={
+                    **self._user_config,
                     "chrome": True,
                     "ua": ua,
                     # 强制/内嵌验证场景需要渲染后再取 DOM（等待 JS/挑战完成）
@@ -356,6 +422,7 @@ class HtmlSiteSearcher:
                 site_key=browser_site_key(self._user_config, self._site.domain or ""),
                 proxy_url=proxy_url,
                 render_html=render,
+                identity=resolve_site_identity(self._user_config, user_id=self._user_config.get("user_id")),
             )
             html = _request(browser)
         return html
@@ -506,7 +573,7 @@ class HtmlSiteSearcher:
             else:
                 try:
                     item["size"] = int(float(str(size).replace(",", "")))
-                except (ValueError, TypeError):
+                except ValueError, TypeError:
                     item["size"] = 0
 
     def _extract_nested_value(self, element, fcfg, template_vars, field_vals):

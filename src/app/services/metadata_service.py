@@ -182,6 +182,19 @@ class MetadataPreviewResult:
 DETAIL_CACHE_VERSION = 3
 
 
+def _policy_title_key(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    return re.sub(r"[\W_]+", "", text, flags=re.UNICODE)
+
+
+def _policy_title_matches(candidate: Any, expected: str) -> bool:
+    key = _policy_title_key(candidate)
+    target = _policy_title_key(expected)
+    if not key or not target:
+        return True
+    return key == target
+
+
 class MetadataService:
     """元数据预览与快照保存."""
 
@@ -268,7 +281,14 @@ class MetadataService:
         mediaid 是用户实际点击的卡片引用，优先级高于 media_info.tmdb_id，
         保证「豆瓣卡片订阅」的 anchor 仍是豆瓣。
         """
-        raw_id = mediaid or getattr(media_info, "tmdb_id", None)
+        explicit_anchor_provider = str(getattr(media_info, "anchor_provider", "") or "")
+        explicit_anchor_external = str(getattr(media_info, "anchor_external_id", "") or "")
+        if mediaid:
+            raw_id = mediaid
+        elif explicit_anchor_provider and explicit_anchor_external:
+            raw_id = f"{explicit_anchor_provider}:{explicit_anchor_external}"
+        else:
+            raw_id = getattr(media_info, "tmdb_id", None)
         anchor = parse_legacy_ref(str(raw_id) if raw_id is not None else None, media_type)
         profile = (
             content_profile
@@ -342,10 +362,18 @@ class MetadataService:
                 )
                 if found is not None and all(item.IDENTITY_ID != found.IDENTITY_ID for item in matches):
                     matches.append(found)
-            if matches:
+
+            anchor_match = self._identity_repo.find_by_ref(
+                anchor.provider,
+                anchor.external_id,
+                scope=anchor.scope,
+                media_type=anchor.media_type.value if anchor.media_type else None,
+            )
+            if anchor_match is not None:
+                identity = anchor_match
+            elif matches:
+                # 显式 anchor 尚未落库时沿用已有 ref 的身份，但绝不自动 merge。
                 identity = matches[0]
-                for other in matches[1:]:
-                    self._identity_repo.merge_identity(other.IDENTITY_ID, identity.IDENTITY_ID)
             else:
                 identity = self._identity_repo.ensure_identity(
                     media_type=media_type.value,
@@ -353,7 +381,21 @@ class MetadataService:
                     title=getattr(media_info, "title", None),
                     year=getattr(media_info, "year", None),
                 )
+
+            linked_refs = []
             for ref in refs:
+                found = self._identity_repo.find_by_ref(
+                    ref.provider,
+                    ref.external_id,
+                    scope=ref.scope,
+                    media_type=ref.media_type.value if ref.media_type else None,
+                )
+                if found is not None and found.IDENTITY_ID != identity.IDENTITY_ID:
+                    log.warn(
+                        f"[Metadata]订阅引用属于其他身份，跳过自动合并 "
+                        f"{ref.provider}:{ref.external_id} -> {identity.IDENTITY_ID}"
+                    )
+                    continue
                 try:
                     self._identity_repo.upsert_ref(
                         identity.IDENTITY_ID,
@@ -362,15 +404,74 @@ class MetadataService:
                         media_type=media_type.value,
                         scope=ref.scope,
                         link_method="subscription",
-                        link_confidence=1.0,
-                        reviewed=True,
+                        link_confidence=0.9 if ref is anchor else 0.75,
+                        reviewed=False,
                         is_primary=ref is anchor,
                     )
+                    linked_refs.append(ref)
                 except ValueError as exc:
                     log.warn(f"[Metadata]订阅引用冲突，保留已有身份 {ref.provider}:{ref.external_id}: {exc}")
+            # 显式公共策略会把订阅锚点切到对应来源；只做字段排序无法实现
+            # “从 TMDB 卡片订阅但以豆瓣为主”。
+            target_provider = {
+                "tmdb_primary": "tmdb",
+                "douban_primary": "douban",
+                "bangumi_primary": "bangumi",
+            }.get(str(metadata_policy or ""))
+            if target_provider and target_provider != anchor.provider:
+                title = str(getattr(media_info, "title", "") or "").strip()
+                if title:
+                    hits = self.search(
+                        query=title,
+                        provider=target_provider,
+                        media_type=media_type,
+                        content_profile=profile,
+                        limit=5,
+                    )
+                    for hit in hits or []:
+                        ref_data = hit.get("ref") or {}
+                        provider = str(ref_data.get("provider") or hit.get("provider") or "")
+                        external = str(ref_data.get("external_id") or hit.get("external_id") or "")
+                        if provider != target_provider or not external:
+                            continue
+                        if not _policy_title_matches(hit.get("title") or hit.get("name"), title):
+                            # 同名/近似结果不自动切换，避免“豆瓣为主”切到错误作品。
+                            continue
+                        found = self._identity_repo.find_by_ref(
+                            provider,
+                            external,
+                            scope="default",
+                            media_type=media_type.value,
+                        )
+                        if found is not None and found.IDENTITY_ID != identity.IDENTITY_ID:
+                            # 用户显式选择“豆瓣为主/Bangumi 为主”时，只有标题
+                            # 完全匹配才允许合并；这是显式策略，不是自动猜测。
+                            log.info(
+                                f"[Metadata]显式策略合并身份 "
+                                f"{found.IDENTITY_ID} -> {identity.IDENTITY_ID} ({provider}:{external})"
+                            )
+                            self._identity_repo.merge_identity(found.IDENTITY_ID, identity.IDENTITY_ID)
+                        self._identity_repo.upsert_ref(
+                            identity.IDENTITY_ID,
+                            provider=provider,
+                            external_id=external,
+                            media_type=media_type.value,
+                            scope="default",
+                            link_method="subscription_policy",
+                            link_confidence=0.85,
+                            reviewed=False,
+                            is_primary=False,
+                        )
+                        anchor = ProviderRef(
+                            provider=provider,
+                            external_id=external,
+                            media_type=media_type,
+                        )
+                        linked_refs.append(anchor)
+                        break
             self._link_parent_identity(
                 identity,
-                refs,
+                linked_refs,
                 media_type,
                 season_num,
                 getattr(media_info, "title", None),
@@ -873,17 +974,22 @@ class MetadataService:
     ) -> None:
         if media_type not in {ProviderMediaType.SERIES, ProviderMediaType.ANIME} or season <= 0:
             return
-        tmdb_ref = next(
-            (ref for ref in refs if ref.provider == "tmdb" and str(ref.external_id).isdigit()),
+        # 父身份由真实 provider ref 建立，不强制依赖 TMDB。
+        parent_ref = next(
+            (
+                ref
+                for ref in refs
+                if ref.scope == "default" and ref.provider and ref.external_id and ref.provider != "content_id"
+            ),
             None,
         )
-        if tmdb_ref is None:
+        if parent_ref is None:
             return
         parent = self._identity_repo.find_by_ref(
-            "tmdb",
-            tmdb_ref.external_id,
+            parent_ref.provider,
+            parent_ref.external_id,
             scope="default",
-            media_type=tmdb_ref.media_type.value if tmdb_ref.media_type else media_type.value,
+            media_type=parent_ref.media_type.value if parent_ref.media_type else media_type.value,
         )
         if parent is None:
             parent = self._identity_repo.ensure_identity(
@@ -894,13 +1000,13 @@ class MetadataService:
             )
             self._identity_repo.upsert_ref(
                 parent.IDENTITY_ID,
-                provider="tmdb",
-                external_id=tmdb_ref.external_id,
-                media_type=media_type.value,
+                provider=parent_ref.provider,
+                external_id=parent_ref.external_id,
+                media_type=parent_ref.media_type.value if parent_ref.media_type else media_type.value,
                 scope="default",
                 link_method="parent",
-                link_confidence=1.0,
-                reviewed=True,
+                link_confidence=0.9,
+                reviewed=False,
                 is_primary=True,
             )
         if parent.IDENTITY_ID != identity.IDENTITY_ID:
@@ -1143,6 +1249,7 @@ class MetadataService:
         allow_private: bool = False,
         permissions: set[str] | None = None,
         wait_timeout: float | None = None,
+        strict_provider: bool = False,
     ) -> list[dict[str, Any]]:
         self._ensure_builtin()
         if not query.strip():
@@ -1150,7 +1257,7 @@ class MetadataService:
         perm_key = ",".join(sorted(permissions or ()))
         cache_key = (
             f"{provider or 'all'}:{query.strip()}:{media_type.value if media_type else 'auto'}:"
-            f"{content_profile}:{limit}:{int(allow_private)}:{perm_key}"
+            f"{content_profile}:{limit}:{int(allow_private)}:{perm_key}:{int(strict_provider)}"
         )
         cached = self._search_cache.get(cache_key)
         if isinstance(cached, list):
@@ -1224,7 +1331,7 @@ class MetadataService:
         hits: list[dict[str, Any]] = []
         # 单 provider 也不能无限等：外部元数据源遇到 Cloudflare/SSL 抖动时
         # 会重试到 120s。用独立 daemon 线程硬超时，避免卡死线程长期占用搜索线程池。
-        effective_timeout = wait_timeout or (20.0 if len(selected) == 1 else 8.0)
+        effective_timeout = wait_timeout or (25.0 if len(selected) == 1 else 15.0)
         tasks = {item.descriptor.provider_key: (lambda item=item: search_one(item)) for item in selected}
         provider_timeouts = {
             item.descriptor.provider_key: min(
@@ -1257,6 +1364,24 @@ class MetadataService:
                 seen.add(key)
             deduped.append(hit)
         result = deduped[:limit]
+        # 单源番号搜索可能被 JavDB 登录页/Cloudflare 拦住；垂类画像回退到全聚合源，
+        # 让 DMM/Madonna 等有公开详情的来源仍能给出精确番号命中。
+        if (
+            not result
+            and provider
+            and not strict_provider
+            and content_profile.strip().lower() not in {"", "default", "anime", "movie", "tv", "series"}
+        ):
+            return self.search(
+                query=query,
+                media_type=media_type,
+                content_profile=content_profile,
+                limit=limit,
+                allow_private=allow_private,
+                permissions=permissions,
+                wait_timeout=wait_timeout,
+                provider=None,
+            )
         self._search_cache.set(cache_key, result, ttl=60 if result else 20)
         return result
 
@@ -1861,6 +1986,9 @@ class MetadataService:
                     "provider_media_types": sorted(item.value for item in descriptor.provider_media_types),
                     "media_kinds": sorted(item.value for item in descriptor.media_kinds),
                     "content_profiles": sorted(descriptor.content_profiles),
+                    "ref_prefixes": sorted(descriptor.ref_prefixes),
+                    "search_patterns": list(descriptor.search_patterns),
+                    "search_priority": descriptor.search_priority,
                     "visibility": descriptor.visibility,
                     "required_permission": descriptor.required_permission,
                     "source_tiers": sorted(str(item) for item in descriptor.source_tiers),

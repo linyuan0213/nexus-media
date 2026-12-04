@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, ImageOps
 from starlette.responses import FileResponse, RedirectResponse, Response
 
 import log
@@ -256,6 +256,77 @@ def _face_box(data: bytes) -> tuple[int, int, int, int] | None:
     return int(face["x"]), int(face["y"]), int(face["width"]), int(face["height"])
 
 
+def _detect_face(data: bytes) -> tuple[int, int, int, int] | None:
+    face = _face_box(data)
+    if face:
+        return face
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            source = image.convert("RGB")
+            for scale in (2, 3):
+                output = io.BytesIO()
+                source.resize(
+                    (source.width * scale, source.height * scale),
+                    Image.Resampling.LANCZOS,
+                ).save(output, format="JPEG", quality=95)
+                face = _face_box(output.getvalue())
+                if face:
+                    return (
+                        round(face[0] / scale),
+                        round(face[1] / scale),
+                        round(face[2] / scale),
+                        round(face[3] / scale),
+                    )
+    except Exception:  # noqa: BLE001 - 检测失败回退完整图片
+        return None
+    return None
+
+
+def _compose_face_fallback(
+    img: Image.Image,
+    target_w: int,
+    target_h: int,
+) -> Image.Image:
+    """无人脸时完整显示图片，用模糊背景填充到海报比例。"""
+    source = img.convert("RGB")
+    background = ImageOps.fit(
+        source,
+        (target_w, target_h),
+        method=Image.Resampling.LANCZOS,
+    ).filter(ImageFilter.GaussianBlur(max(4, target_w // 30)))
+    scale = min(target_w / source.width, target_h / source.height)
+    fitted = source.resize(
+        (
+            max(1, int(source.width * scale)),
+            max(1, int(source.height * scale)),
+        ),
+        Image.Resampling.LANCZOS,
+    )
+    canvas = background.copy()
+    canvas.paste(
+        fitted,
+        ((target_w - fitted.width) // 2, (target_h - fitted.height) // 2),
+    )
+    return canvas
+
+
+def _face_crop_left(
+    face: tuple[int, int, int, int],
+    width: int,
+    target_w: int,
+) -> int:
+    fx, _, fw, _ = face
+    center_x = fx + fw // 2
+    padding = max(2, target_w // 50)
+    left = center_x - target_w // 2
+    left = max(0, min(left, width - target_w))
+    left = min(left, max(0, fx - padding))
+    right_required = fx + fw + padding - target_w
+    if right_required > left:
+        left = min(right_required, width - target_w)
+    return max(0, min(left, width - target_w))
+
+
 def _crop_poster_bytes(data: bytes, mode: str) -> bytes:
     with Image.open(io.BytesIO(data)) as img:
         width, height = img.size
@@ -263,19 +334,16 @@ def _crop_poster_bytes(data: bytes, mode: str) -> bytes:
             return data
         target_w = max(1, int(height * 0.71))
         if mode == "face":
-            face = _face_box(data)
-            if face:
-                fx, _, fw, _ = face
-                center_x = fx + fw // 2
-                left = max(0, min(center_x - int(target_w * 0.38), width - target_w))
+            face = _detect_face(data)
+            if face and width > target_w:
+                left = _face_crop_left(face, width, target_w)
                 output = io.BytesIO()
                 img.crop((left, 0, left + target_w, height)).save(output, format="JPEG", quality=92)
                 return output.getvalue()
-            # 人脸模型不可用/未检测到脸时居中裁切；人物主体通常在中央，
-            # 回退右侧只会得到空白背景。
-            left = max(0, (width - target_w) // 2)
-        else:
-            left = max(0, width - target_w)
+            output = io.BytesIO()
+            _compose_face_fallback(img, target_w, height).save(output, format="JPEG", quality=92)
+            return output.getvalue()
+        left = max(0, width - target_w)
         output = io.BytesIO()
         img.crop((left, 0, left + target_w, height)).save(output, format="JPEG", quality=92)
         return output.getvalue()
@@ -285,7 +353,7 @@ def _crop_poster_bytes(data: bytes, mode: str) -> bytes:
 async def proxy_poster(url: str, mode: str = "face"):
     """下载后按 face/right/none 裁剪，供插件按海报配置使用."""
     _guard_image_url(url)
-    cache_path = get_cache_path("poster", f"v4:{mode}:{url}")
+    cache_path = get_cache_path("poster", f"v9:{mode}:{url}")
     if os.path.exists(cache_path):
         return FileResponse(cache_path, media_type="image/jpeg")
     data = await download_image(url)
@@ -414,7 +482,7 @@ async def proxy_blur_image(url: str, radius: int = 20):
         raise NexusError("非法图片地址", errcode=ErrorCode.IMAGE_FETCH_FAILED, http_status=400)
     try:
         radius = max(1, min(int(radius or 20), 60))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         radius = 20
     cache_key = source or local_poster
     cache_path = get_cache_path("blur", f"{urllib.parse.quote(cache_key, safe='')}-{radius}")
@@ -463,7 +531,7 @@ def proxy_image_redirect(request: Request, url: str | None = None):
     # 外部图片 URL：转换为代理路径后重定向
     try:
         proxy_url = ImageProxy.get_proxy_image_url(url, use_proxy=True)
-    except (ServiceError, DomainError):
+    except ServiceError, DomainError:
         proxy_url = None
     except Exception:
         proxy_url = None

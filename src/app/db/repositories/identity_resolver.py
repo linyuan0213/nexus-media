@@ -43,11 +43,11 @@ class IdentityResolver:
         if hasattr(media, "get_season_seq"):
             try:
                 return int(media.get_season_seq() or 0)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 return 0
         try:
             return int(getattr(media, "season", 0) or 0)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return 0
 
     def resolve_media(
@@ -81,13 +81,16 @@ class IdentityResolver:
     def ensure_media(self, media: Any, *, create: bool = True) -> ResolvedIdentity:
         """解析并把规范身份回写到媒体对象；执行边界统一调用此方法."""
         identity_id = str(getattr(media, "identity_id", None) or "").strip()
-        if identity_id:
+        if identity_id and not identity_id.startswith("local:") and identity_id != "preview":
             return ResolvedIdentity(
                 identity_id=identity_id,
                 provider=str(getattr(media, "anchor_provider", "") or ""),
                 external_id=str(getattr(media, "anchor_external_id", "") or ""),
                 content_profile=str(getattr(media, "content_profile", "") or "default"),
             )
+        if identity_id:
+            # 影子身份不能覆盖后续补到的真实 anchor；清空后重新走统一解析。
+            media.identity_id = None
         resolved = self.resolve_media(media, create=create)
         if resolved.identity_id:
             media.identity_id = resolved.identity_id

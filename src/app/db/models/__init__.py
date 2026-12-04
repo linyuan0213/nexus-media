@@ -20,6 +20,9 @@ from app.db.models.apikey import (
 )
 from app.db.models.base import Base, BaseMedia
 
+# 浏览器指纹画像绑定模型
+from app.db.models.browser_fingerprint import BROWSERFPUSERPROFILE
+
 # 刷流相关模型
 from app.db.models.brush import (
     BRUSHEVENTLOG,
@@ -158,13 +161,9 @@ from app.db.models.subscribe import (
     SubscribeMovies,
     SubscribeSearchCursor,
     SubscribeTorrents,
+    SubscribeTvEpisodeItem,
     SubscribeTvEpisodes,
     SubscribeTvs,
-)
-
-# 同步历史模型
-from app.db.models.sync import (
-    SYNCHISTORY,
 )
 
 # 系统字典模型
@@ -174,8 +173,8 @@ from app.db.models.system import (
 
 # 转移相关模型
 from app.db.models.transfer import (
-    TRANSFERBLACKLIST,
-    TRANSFERHISTORY,
+    TRANSFEREVENT,
+    TRANSFERLEDGER,
     TRANSFERUNKNOWN,
 )
 
@@ -189,6 +188,8 @@ __all__ = [
     # 基础
     "Base",
     "BaseMedia",
+    # 浏览器指纹
+    "BROWSERFPUSERPROFILE",
     # 配置
     "CONFIGFILTERGROUP",
     "CONFIGFILTERRULES",
@@ -221,6 +222,7 @@ __all__ = [
     "SubscribeMovies",
     "SubscribeTorrents",
     "SubscribeTvs",
+    "SubscribeTvEpisodeItem",
     "SubscribeTvEpisodes",
     # 刷流
     "BRUSHEVENTLOG",
@@ -233,8 +235,6 @@ __all__ = [
     "SITEFAVICON",
     "SITEUSERSEEDINGINFO",
     # 转移
-    "TRANSFERBLACKLIST",
-    "TRANSFERHISTORY",
     "TRANSFERUNKNOWN",
     # 索引器
     "INDEXERCONFIG",
@@ -260,7 +260,6 @@ __all__ = [
     # 搜索
     "SEARCHRESULTINFO",
     # 同步
-    "SYNCHISTORY",
     # 系统
     "SYSTEMDICT",
     # RBAC权限管理
@@ -282,3 +281,6 @@ __all__ = [
     # 分布式锁
     "DISTRIBUTEDLOCK",
 ]
+
+# 兼容旧测试/插件导入
+TRANSFERHISTORY = TRANSFERLEDGER

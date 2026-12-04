@@ -3,6 +3,11 @@
 from typing import Any
 
 import log
+from app.domain.browser_identity import (
+    SOURCE_FIXED,
+    normalize_on_incompatible,
+    normalize_source,
+)
 from app.domain.entities.site import SiteEntity
 from app.domain.enums import SiteUseType
 from app.schemas.site import SiteUpdateResultDTO
@@ -60,6 +65,18 @@ class SiteCrudService:
             except Exception:
                 note = {}
         note = note or {}
+        fingerprint_keys = (
+            "fingerprint_source",
+            "fingerprint_profile_id",
+            "fingerprint_allow_simulated",
+            "fingerprint_on_incompatible",
+        )
+        has_fp_override = any(data.get(key) is not None for key in fingerprint_keys)
+        if tid and data.get("site_note") is None and has_fp_override:
+            # 仅顶层传入指纹字段时保留站点原有 note，避免部分更新把其他配置清空
+            existing_note = site_entity_repo.get_by_id(int(tid))
+            if existing_note is not None and existing_note.note:
+                note = {**existing_note.note, **note}
         api_credentials = note.pop("api_credentials", None)
 
         rss_enable = data.get("rss_enable")
@@ -95,6 +112,22 @@ class SiteCrudService:
                     note[key] = value.strip().lower() in ("y", "yes", "true", "1")
                 else:
                     note[key] = bool(value)
+
+        # 指纹策略：兼容旧站点（缺省 native）；来源/策略枚举化，fixed 才保留画像 ID
+        for key in fingerprint_keys:
+            if data.get(key) is not None:
+                note[key] = data[key]
+        source = normalize_source(note.get("fingerprint_source"))
+        note["fingerprint_source"] = source
+        allow = note.get("fingerprint_allow_simulated", False)
+        if isinstance(allow, str):
+            allow = allow.strip().lower() in ("y", "yes", "true", "1", "on")
+        note["fingerprint_allow_simulated"] = bool(allow)
+        note["fingerprint_on_incompatible"] = normalize_on_incompatible(note.get("fingerprint_on_incompatible"))
+        if source == SOURCE_FIXED:
+            note["fingerprint_profile_id"] = str(note.get("fingerprint_profile_id") or "").strip()
+        else:
+            note["fingerprint_profile_id"] = ""
 
         if SiteCrudService.is_site_duplicate(site_entity_repo, name, tid):
             return SiteUpdateResultDTO(code=400, msg="站点名称重复")
@@ -137,6 +170,8 @@ class SiteCrudService:
                 v is not None for v in (rss_enable, brush_enable, statistic_enable)
             ):
                 explicit_fields.add("rss_uses")
+            if has_fp_override:
+                explicit_fields.add("note")
             entity = SiteCrudService.merge_partial_update(existing, entity, explicit_fields)
             try:
                 if api_credentials is not None:

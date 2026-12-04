@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from app.domain.media_types import ProviderMediaType
+from app.domain.season import season_number
 from app.media.metadata.gateway import MetadataGateway
 from app.schemas.auth import UserContext
 from app.services.rss_processor import RssHelper
@@ -79,8 +80,11 @@ class SubscribeHistoryService:
         mtype = ProviderMediaType.MOVIE if rtype == ProviderMediaType.MOVIE.value else ProviderMediaType.SERIES
         if profile == "anime":
             mtype = ProviderMediaType.ANIME
-        if row.season:
-            season = int(str(row.season).replace("S", ""))
+        season_value = getattr(row, "season_number", None)
+        if season_value is not None:
+            season = int(season_value)
+        elif row.season:
+            season = season_number(row.season) or 1
         else:
             season = None
         anchor_provider = str(row.anchor_provider or "").strip()
@@ -118,11 +122,12 @@ class SubscribeHistoryService:
             return 0, "订阅已存在，已清理历史"
         return code, msg
 
-    def truncate(self, user: UserContext | None = None) -> None:
-        """清空订阅历史记录（普通用户仅清空自己的历史）."""
-        if user is not None and not user.is_superadmin:
-            for rec in self._history_repo.get_all(user=user):
+    def truncate(self, user: UserContext) -> None:
+        """清空当前用户的订阅历史，不触碰全局 RSS 去重缓存.
+
+        管理员也按 USER_ID 限定，避免一个按钮产生“清空其他用户历史”的副作用。
+        RSS 去重记录应走独立的系统维护入口，不在这里隐式清理。
+        """
+        for rec in self._history_repo.get_all(user=user):
+            if rec.user_id == user.user_id:
                 self._history_repo.delete(rec.id)
-            return
-        self._rss_helper.truncate_rss_history()
-        self._subscribe.truncate_rss_episodes()

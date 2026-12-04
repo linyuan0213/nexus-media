@@ -82,8 +82,12 @@ class LIBRARYMEDIAMETADATA(Base):
     TITLE: Mapped[str] = mapped_column(String(512), default="")
     YEAR: Mapped[str] = mapped_column(String(16), default="")
     TMDBID: Mapped[str] = mapped_column(String(64), default="")
+    # 旧显示列；业务查询统一使用数值列
     SEASON: Mapped[str] = mapped_column(String(32), default="")
     EPISODE: Mapped[str] = mapped_column(String(64), default="")
+    SEASON_NUMBER: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    EPISODE_NUMBER: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    EPISODE_END: Mapped[int | None] = mapped_column(Integer, nullable=True)
     SEASON_EPISODE_COUNT: Mapped[int | None] = mapped_column(Integer, nullable=True)
     SOURCE_FILENAME: Mapped[str | None] = mapped_column(String(512), nullable=True)
     METADATA_SOURCE: Mapped[str] = mapped_column(String(64), default="")

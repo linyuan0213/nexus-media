@@ -5,11 +5,19 @@ import regex as re
 import log
 from app.domain.media_types import ProviderMediaType
 from app.domain.word_processor import get_words_info, process_title
+from app.media.metadata.parsing import ParserChain
+from app.media.metadata.registry import MetadataRegistry
 from app.media.models import MediaInfo
 from app.media.parser.unified import UnifiedParser
 
 
-def meta_info(title: str, subtitle: str | None = None, mtype: ProviderMediaType | None = None) -> MediaInfo:
+def meta_info(
+    title: str,
+    subtitle: str | None = None,
+    mtype: ProviderMediaType | None = None,
+    *,
+    use_plugin_profiles: bool = True,
+) -> MediaInfo:
     org_title = title
     if title:
         # 路径 → 取文件名；裸数字文件名(1.mp4) → 父目录作标题
@@ -57,7 +65,9 @@ def meta_info(title: str, subtitle: str | None = None, mtype: ProviderMediaType 
         for msg_item in msg:
             log.warn(f"[Meta]{msg_item}")
 
-    parser = UnifiedParser()
+    parser = (
+        UnifiedParser() if use_plugin_profiles else UnifiedParser(parser_chain=ParserChain(registry=MetadataRegistry()))
+    )
     parsed = parser.parse(rev_title, subtitle or "")
     if parsed:
         if mtype == ProviderMediaType.ANIME:

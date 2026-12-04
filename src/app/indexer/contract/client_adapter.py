@@ -23,7 +23,7 @@ class ClientLike(Protocol):
 def _to_int(value: Any) -> int | None:
     try:
         return int(value) if value not in (None, "") else None
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -63,7 +63,7 @@ class SiteIndexerProvider:
                 self._order_seq,
                 self._indexer,
                 query.keyword,
-                {"site": None, "user_id": None, "content_profile": query.content_profile},
+                {"site": None, "user_id": query.user_id, "content_profile": query.content_profile},
                 None,
                 SearchType.WEB,
             )

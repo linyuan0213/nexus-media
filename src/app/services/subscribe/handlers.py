@@ -9,6 +9,7 @@ import log
 from app.db.repositories.download_repo_adapter import DownloadHistoryRepositoryAdapter
 from app.domain.entities.rss import SubscribeState
 from app.domain.media_types import ProviderMediaType
+from app.domain.season import season_number
 from app.events import Event, on_event
 from app.events.constants import (
     MEDIA_EPISODE_TRANSFERRED,
@@ -96,7 +97,11 @@ def handle_media_episode_transferred(event: Event, finalize_fn=None) -> None:
     """单集转移完成事件处理器 — 更新订阅进度；缺失清零时定稿（finalize_fn）。"""
     payload = event.payload
     if not isinstance(payload, MediaEpisodeTransferredPayload):
-        payload = MediaEpisodeTransferredPayload(**payload)
+        data = dict(payload)
+        if "season_number" not in data and "season" in data:
+            # 兼容旧生产者/测试的字符串季字段，仅在事件边界转换一次
+            data["season_number"] = season_number(data.pop("season"))
+        payload = MediaEpisodeTransferredPayload(**data)
     try:
         tv_repo = SubscribeTvRepositoryAdapter()
         ep_repo = SubscribeTvEpisodeRepositoryAdapter()
@@ -109,7 +114,7 @@ def handle_media_episode_transferred(event: Event, finalize_fn=None) -> None:
                 raw_anchor_id = by_anchor(
                     anchor_provider,
                     anchor_external,
-                    season=payload.season,
+                    season_number=payload.season_number,
                     content_profile=payload.content_profile,
                     user_id=payload.user_id,
                 )
@@ -117,7 +122,7 @@ def handle_media_episode_transferred(event: Event, finalize_fn=None) -> None:
         if not rssid:
             lookup_kwargs: dict[str, Any] = {
                 "title": payload.title,
-                "season": payload.season,
+                "season": payload.season_number,
                 "tmdbid": payload.tmdb_id,
             }
             if payload.user_id is not None:
@@ -147,22 +152,22 @@ def handle_media_episode_transferred(event: Event, finalize_fn=None) -> None:
             log.warn(f"[Subscribe]订阅 {rssid} 锁后端不可用，继续无锁更新：{lock.last_error}")
         try:
             current_missing = ep_repo.get(rssid)
+            subs = tv_repo.get_all(rssid=rssid)
             if not current_missing:
-                # 缺失列表未初始化或为空：以订阅的 current_ep（首个待下载集）推导初始范围。
-                # 空列表不能直接视为“全部完成”，否则首集刚转移就会误写订阅历史。
-                total = int(payload.total_episodes or 0)
+                # 缺失列表未初始化或为空：以订阅的 TOTAL/CURRENT_EP 推导初始范围。
+                # 不能用 payload.total_episodes（TMDB 当前集数）覆盖用户手工扩展的总集数。
+                total = int(getattr(subs[0], "total", 0) or payload.total_episodes or 0) if subs else 0
                 if total <= 0:
                     # 总集数未知时无法核定缺失，保持原状态，避免误判完成
-                    log.info(f"[Subscribe]{payload.title} S{payload.season} 缺失未初始化且总集数未知，跳过更新")
+                    log.info(f"[Subscribe]{payload.title} {payload.season} 缺失未初始化且总集数未知，跳过更新")
                     return
-                subs = tv_repo.get_all(rssid=rssid)
-                start = int(subs[0].current_ep) if subs and subs[0].current_ep else 1
+                start = int(getattr(subs[0], "current_ep", 0) or 1) if subs else 1
                 current_missing = list(range(start, total + 1))
 
             lack_episodes = sorted(set(int(e) for e in current_missing) - downloaded)
 
             if lack_episodes:
-                log.info(f"[Subscribe]更新电视剧 {payload.title} S{payload.season} 缺失集数为 {len(lack_episodes)}")
+                log.info(f"[Subscribe]更新电视剧 {payload.title} {payload.season} 缺失集数为 {len(lack_episodes)}")
                 subs = tv_repo.get_all(rssid=rssid)
                 pending = bool(subs) and subs[0].state == SubscribeState.COMPLETED.value
                 if not pending:
@@ -173,7 +178,7 @@ def handle_media_episode_transferred(event: Event, finalize_fn=None) -> None:
                     )
                 tv_repo.update_lack(title=None, year=None, season=None, rssid=rssid, lack_episodes=lack_episodes)
             else:
-                log.info(f"[Subscribe]电视剧 {payload.title} S{payload.season} 转移确认全部集数完成")
+                log.info(f"[Subscribe]电视剧 {payload.title} {payload.season} 转移确认全部集数完成")
                 if finalize_fn:
                     # 转移落盘确认 → 定稿：写历史、删订阅、联动兄弟、发通知
                     finalize_fn(rssid, payload)
@@ -277,13 +282,21 @@ def build_transfer_fail_reopen_handler(subscribe_service: SubscribeService):
             history_external = str(getattr(history, "anchor_external_id", "") or "")
             if not history_tmdb and not (history_provider and history_external):
                 return
-            parsed = RegexParser().parse(str(history.season_episode or ""))
-            season = str(parsed.season) if parsed and parsed.season is not None else None
+            season = getattr(history, "season_number", None)
+            episode_start = getattr(history, "episode_number", None)
+            episode_end = getattr(history, "episode_end", None)
+            if season is None or episode_start is None:
+                # 仅兼容未回填数值列的旧历史；新数据直接读数值字段
+                parsed = RegexParser().parse(str(history.season_episode or ""))
+                if season is None and parsed and parsed.season is not None:
+                    season = int(parsed.season)
+                if episode_start is None and parsed and parsed.episode is not None:
+                    episode_start = int(parsed.episode)
+                    episode_end = int(parsed.end_episode or parsed.episode)
             # 本次失败的集号：回补到订阅缺失，避免下载时已被移除的集不再重试
             failed_eps: list[int] = []
-            if parsed and parsed.episode is not None:
-                end = parsed.end_episode or parsed.episode
-                failed_eps = list(range(int(parsed.episode), int(end) + 1))
+            if episode_start is not None:
+                failed_eps = list(range(episode_start, int(episode_end or episode_start) + 1))
             reopened = 0
             # 仅回滚该次下载归属用户的订阅，避免波及同媒体其他用户（ADR-021 记账分离）
             owner = getattr(history, "user_id", None)
@@ -302,7 +315,10 @@ def build_transfer_fail_reopen_handler(subscribe_service: SubscribeService):
                     matched = True
                 if not matched:
                     continue
-                if season is not None and str(sub.season) != season:
+                sub_season = getattr(sub, "season_number", None)
+                if sub_season is None:
+                    sub_season = season_number(getattr(sub, "season", None))
+                if season is not None and sub_season != season:
                     continue
                 if owner is not None and getattr(sub, "user_id", None) != owner:
                     continue

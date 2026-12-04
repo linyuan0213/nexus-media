@@ -1,5 +1,5 @@
 import re
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import wait
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -17,6 +17,7 @@ from app.domain.media_types import (
 )
 from app.domain.media_utils import check_media_exists
 from app.infrastructure.image_proxy import ImageProxy
+from app.infrastructure.thread import ThreadExecutor
 from app.media import meta_info
 from app.media.metadata.gateway import MetadataContext, MetadataGateway
 from app.media.metadata.parsing import ParserChain
@@ -80,25 +81,36 @@ class MediaInfoService:
             raise ServiceError("元数据网关不可用")
         return self._metadata_gateway
 
-    def get_season_episodes(self, tmdbid, title, year, season, content_profile=None) -> SeasonEpisodesResultDTO:
-        """查询剧集情况并按目标媒体库检查存在状态"""
-        episodes = self._gw().season_episodes("tmdb", tmdbid, season).get("episodes") or []
+    def get_season_episodes(
+        self,
+        tmdbid,
+        title,
+        year,
+        season,
+        content_profile=None,
+        *,
+        provider: str | None = None,
+        external_id: str | None = None,
+    ) -> SeasonEpisodesResultDTO:
+        """查询剧集情况并按目标媒体库检查存在状态；provider 由调用方传入。"""
+        provider = str(provider or "tmdb")
+        external = str(external_id or tmdbid or "")
+        episodes = self._gw().season_episodes(provider, external, season).get("episodes") or []
         for episode in episodes:
-            episode.update(
-                {
-                    "state": bool(
-                        self._media_server.check_item_exists(
-                            mtype=ProviderMediaType.SERIES,
-                            title=title,
-                            year=year,
-                            tmdbid=tmdbid,
-                            season=season,
-                            episode=episode.get("episode_number"),
-                            content_profile=content_profile,
-                        )
+            state = False
+            if provider == "tmdb" and tmdbid is not None:
+                state = bool(
+                    self._media_server.check_item_exists(
+                        mtype=ProviderMediaType.SERIES,
+                        title=title,
+                        year=year,
+                        tmdbid=tmdbid,
+                        season=season,
+                        episode=episode.get("episode_number"),
+                        content_profile=content_profile,
                     )
-                }
-            )
+                )
+            episode.update({"state": state})
         return SeasonEpisodesResultDTO(episodes=episodes)
 
     def _douban_record(self, external_id: str, media_type: ProviderMediaType) -> dict[str, Any] | None:
@@ -128,19 +140,33 @@ class MediaInfoService:
         value = ratings.get("douban")
         return float(value) if isinstance(value, (int, float)) else None
 
-    def get_tvseason_list(self, tmdbid, title) -> list[dict]:
-        """获取剧集季列表"""
+    def get_tvseason_list(
+        self,
+        tmdbid,
+        title,
+        *,
+        provider: str | None = None,
+        external_id: str | None = None,
+    ) -> list[dict]:
+        """获取剧集季列表；provider 为空时保留 TMDB 兼容。"""
         if title:
             title_season = meta_info(title=title).begin_season
         else:
             title_season = None
-        if not str(tmdbid).isdigit():
-            media_info = get_mediainfo_from_id(mtype=ProviderMediaType.SERIES, mediaid=tmdbid)
+        provider = str(provider or "tmdb")
+        external = str(external_id or tmdbid or "")
+        if provider != "tmdb":
+            details = self._gw().details(provider, external, media_type=ProviderMediaType.SERIES)
+            if not details:
+                return []
+            season_infos = self._gw().season_summaries(details)
+        elif not external.isdigit():
+            media_info = get_mediainfo_from_id(mtype=ProviderMediaType.SERIES, mediaid=external)
             if not media_info or not media_info.provider_data:
                 return []
             season_infos = self._gw().season_summaries(media_info.provider_data)
         else:
-            season_infos = self._gw().season_summaries_by_id(tmdbid)
+            season_infos = self._gw().season_summaries_by_id(external)
         if title_season:
             return [{"text": f"第{title_season}季", "num": title_season}]
         return [
@@ -485,12 +511,11 @@ class MediaInfoService:
         matches = []
         detail_record = None
         if searchable or detail_provider:
-            executor = ThreadPoolExecutor(max_workers=min(9, len(searchable) + 1))
+            executor = ThreadExecutor.named("media_detail", max_workers=9)
             search_futures = [executor.submit(search_one, item) for item in searchable]
             detail_future = executor.submit(detail_one, detail_provider) if detail_provider else None
             all_futures = [*search_futures, *([detail_future] if detail_future else [])]
             done, pending = wait(all_futures, timeout=10.0 if detail_provider else 8.0)
-            executor.shutdown(wait=False, cancel_futures=True)
             if detail_future is not None and detail_future in done:
                 detail_record = detail_future.result()
             for future in done:
@@ -798,6 +823,7 @@ class MediaInfoService:
         media_info = get_mediainfo_from_id(mtype=mtype, mediaid=tmdbid)
         if not media_info or not media_info.provider_data:
             return None
+        ref = media_info.get_media_ref()
         fav, rssid, item_url = check_media_exists(
             media_server=self._media_server,
             subscribe=self._subscribe,
@@ -805,17 +831,22 @@ class MediaInfoService:
             title=media_info.title,
             year=media_info.year,
             mediaid=media_info.tmdb_id,
+            anchor_provider=ref.provider if ref is not None else None,
+            anchor_external_id=ref.external_id if ref is not None else None,
         )
         seasons = self._gw().season_summaries(media_info.provider_data)
         sub_seasons: list[int] = []
         if media_kind_of(mtype) == MediaKind.EPISODIC:
             try:
+                ref = media_info.get_media_ref()
                 sub_seasons = self._subscribe.get_subscribe_seasons(
                     tmdbid=media_info.tmdb_id,
                     title=media_info.title,
                     year=media_info.year,
+                    anchor_provider=ref.provider if ref is not None else None,
+                    anchor_external_id=ref.external_id if ref is not None else None,
                 )
-            except (ServiceError, RepositoryError, DomainError):
+            except ServiceError, RepositoryError, DomainError:
                 raise
             except Exception as e:
                 log.error(f"[MediaService]查询已订阅季失败: {str(e)}")
@@ -831,7 +862,7 @@ class MediaInfoService:
                         content_profile=media_info.content_profile,
                     )
                     season.update({"state": bool(exists)})
-                except (ServiceError, RepositoryError, DomainError):
+                except ServiceError, RepositoryError, DomainError:
                     raise
                 except Exception as e:
                     log.error(f"[MediaService]检查季存在状态失败: {str(e)}")
@@ -842,9 +873,18 @@ class MediaInfoService:
                 poster_image, use_proxy=settings.get("app").get("enable_image_proxy", True)
             )
         extras = self._gw().media_extras(media_info)
+        ref = media_info.get_media_ref()
+        detail_link = media_info.get_detail_url()
+        if ref is not None:
+            try:
+                detail_link = self._gw().provider_detail_url(ref.provider, ref.external_id, mtype) or detail_link
+            except Exception as exc:  # noqa: BLE001
+                log.debug(f"[MediaService]详情链接解析失败: {exc}")
         return {
             "tmdbid": media_info.tmdb_id,
             "douban_id": media_info.douban_id,
+            "anchor_provider": ref.provider if ref is not None else media_info.anchor_provider,
+            "anchor_external_id": ref.external_id if ref is not None else media_info.anchor_external_id,
             "type": mtype.value,
             "background": extras.get("background") or [],
             "image": poster_image,
@@ -857,7 +897,7 @@ class MediaInfoService:
             "fact": extras.get("fact") or "",
             "crews": extras.get("crews") or [],
             "actors": extras.get("actors") or [],
-            "link": media_info.get_detail_url(),
+            "link": detail_link,
             "douban_link": media_info.get_douban_detail_url(),
             "fav": fav,
             "item_url": item_url,

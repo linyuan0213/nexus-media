@@ -424,7 +424,7 @@ class SyncService:
                 if hasattr(config, k):
                     setattr(config, k, v)
             return StorageBackendFactory.create(config)
-        except (ServiceError, RepositoryError, DomainError):
+        except ServiceError, RepositoryError, DomainError:
             raise
         except Exception as e:  # noqa: BLE001
             log.debug(f"[Sync]忽略异常: {e}")
@@ -514,9 +514,9 @@ class SyncService:
                     unknowninfo = self._filetransfer.get_unknown_info_by_id(wid)
                     if not unknowninfo:
                         return
-                    path = unknowninfo.path
-                    dest_dir = str(unknowninfo.dest or "")
-                    operation = unknowninfo.mode or ""
+                    path = getattr(unknowninfo, "PATH", None) or getattr(unknowninfo, "path", "")
+                    dest_dir = str(getattr(unknowninfo, "DEST", None) or getattr(unknowninfo, "dest", "") or "")
+                    operation = getattr(unknowninfo, "MODE", None) or getattr(unknowninfo, "mode", "") or ""
                     # 路径已不存在（已转移/已删除）的未识别项直接跳过，避免无效识别
                     if not path or not os.path.exists(path):
                         log.info(f"[ReIdentify]未识别项路径不存在，跳过：{path}")
@@ -525,9 +525,13 @@ class SyncService:
                     transinfo = self._filetransfer.get_transfer_info_by_id(wid)
                     if not transinfo:
                         return
-                    path = os.path.join(str(transinfo.source_path or ""), str(transinfo.source_filename or ""))
-                    dest_dir = str(transinfo.dest or "")
-                    operation = transinfo.mode or ""
+                    source_path = getattr(transinfo, "SOURCE_PATH", None) or getattr(transinfo, "source_path", "")
+                    source_filename = getattr(transinfo, "SOURCE_FILENAME", None) or getattr(
+                        transinfo, "source_filename", ""
+                    )
+                    path = os.path.join(str(source_path or ""), str(source_filename or ""))
+                    dest_dir = str(getattr(transinfo, "DEST", None) or getattr(transinfo, "dest", "") or "")
+                    operation = getattr(transinfo, "MODE", None) or getattr(transinfo, "mode", "") or ""
                 else:
                     return
 
@@ -547,7 +551,7 @@ class SyncService:
                 )
                 if succ_flag and flag == "unidentification":
                     self._filetransfer.update_transfer_unknown_state(path)
-            except (ServiceError, RepositoryError, DomainError):
+            except ServiceError, RepositoryError, DomainError:
                 raise
             except Exception as err:
                 ExceptionUtils.exception_traceback(err)
@@ -667,7 +671,7 @@ class SyncService:
         try:
             shutil.move(path, os.path.join(os.path.dirname(path), safe_name))
             return SimpleResultDTO(success=True)
-        except (ServiceError, RepositoryError, DomainError):
+        except ServiceError, RepositoryError, DomainError:
             raise
         except Exception as e:
             ExceptionUtils.exception_traceback(e)
@@ -706,7 +710,7 @@ class SyncService:
             obj = cls()
             if hasattr(obj, method_name):
                 return getattr(obj, method_name)()
-        except (ServiceError, RepositoryError, DomainError):
+        except ServiceError, RepositoryError, DomainError:
             raise
         except Exception as e:  # noqa: BLE001
             log.debug(f"[Sync]忽略异常: {e}")
@@ -740,7 +744,7 @@ class SyncService:
             if module_obj:
                 if hasattr(module_obj, "init_config"):
                     module_obj.init_config()
-        except (ServiceError, RepositoryError, DomainError):
+        except ServiceError, RepositoryError, DomainError:
             raise
         except Exception as e:
             ret = None

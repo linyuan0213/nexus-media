@@ -17,7 +17,7 @@ from app.db.models.media_identity import (
     MediaMetadataSnapshot,
 )
 from app.db.models.subscribe import SubscribeMovies, SubscribeTvs
-from app.db.models.transfer import TRANSFERHISTORY
+from app.db.models.transfer import TRANSFERLEDGER
 from app.db.repositories.base_repository import BaseRepository
 from app.domain.media_types import media_type_registry
 from app.utils.ulid import new_ulid
@@ -58,7 +58,7 @@ class MediaIdentityRepository(BaseRepository):
             return []
         try:
             value = json.loads(raw)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return []
         if not isinstance(value, list):
             return []
@@ -139,7 +139,7 @@ class MediaIdentityRepository(BaseRepository):
                 identity = MediaIdentity(
                     IDENTITY_ID=target_id,
                     MEDIA_TYPE=media_type,
-                    MEDIA_KIND=media_type_registry.resolve(media_type, content_profile).kind.value,
+                    MEDIA_KIND=media_type_registry.resolve_for(media_type, content_profile).kind.value,
                     CONTENT_PROFILE=content_profile,
                     CANONICAL_TITLE=title,
                     YEAR=year,
@@ -160,7 +160,7 @@ class MediaIdentityRepository(BaseRepository):
                 changed = True
             if media_type and media_type != "unknown" and identity.MEDIA_TYPE != media_type:
                 identity.MEDIA_TYPE = media_type
-                identity.MEDIA_KIND = media_type_registry.resolve(media_type, content_profile).kind.value
+                identity.MEDIA_KIND = media_type_registry.resolve_for(media_type, content_profile).kind.value
                 changed = True
             if content_profile and identity.CONTENT_PROFILE != content_profile:
                 identity.CONTENT_PROFILE = content_profile
@@ -314,12 +314,18 @@ class MediaIdentityRepository(BaseRepository):
             if ref is None and scope != "default":
                 # 同一外部实体可能先以 season/profile scope 创建；仍归属同一作品
                 ref = self._find_ref(db, provider, external_id, "default", media_type)
-            if ref is None:
+            if ref is None and media_type:
+                # 跨 scope 的历史 TV/anime 引用兼容；电影与电视剧绝不互相回退。
+                normalized = _normalize_ref_media_type(media_type)
+                allowed = [normalized]
+                if normalized == "tv":
+                    allowed.append("anime")
                 ref = (
                     db.query(MediaExternalRef)
                     .filter(
                         MediaExternalRef.PROVIDER == provider,
                         MediaExternalRef.EXTERNAL_ID == str(external_id),
+                        MediaExternalRef.MEDIA_TYPE.in_((*allowed, None)),
                     )
                     .order_by(MediaExternalRef.IS_PRIMARY.desc(), MediaExternalRef.ID.asc())
                     .first()
@@ -437,7 +443,7 @@ class MediaIdentityRepository(BaseRepository):
             db.query(MediaFieldOverride).filter(MediaFieldOverride.IDENTITY_ID == source_id).update(
                 {"IDENTITY_ID": target_id}, synchronize_session=False
             )
-            for model in (SubscribeMovies, SubscribeTvs, DOWNLOADHISTORY, TRANSFERHISTORY):
+            for model in (SubscribeMovies, SubscribeTvs, DOWNLOADHISTORY, TRANSFERLEDGER):
                 db.query(model).filter(model.IDENTITY_ID == source_id).update(
                     {"IDENTITY_ID": target_id}, synchronize_session=False
                 )

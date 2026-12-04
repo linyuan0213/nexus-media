@@ -33,6 +33,7 @@ class SubscribeUpdateService:
         system_config,
         web_utils: WebUtils,
         metadata_gateway: MetadataGateway | None = None,
+        tv_episode_repo=None,
     ):
         self._movie_repo = movie_repo
         self._tv_repo = tv_repo
@@ -42,6 +43,7 @@ class SubscribeUpdateService:
         self._system_config = system_config
         self._web_utils = web_utils
         self._metadata_gateway = metadata_gateway
+        self._tv_episode_repo = tv_episode_repo
 
     @staticmethod
     def _text(row, name: str) -> str:
@@ -154,19 +156,44 @@ class SubscribeUpdateService:
             "rss_sites": rss_sites,
             "search_sites": search_sites,
         }
+        resolved_total = 0
+        resolved_current = None
         if mtype != ProviderMediaType.MOVIE:
+            existing_total = int(self._existing(row, "TOTAL", "total", default=0) or 0)
+            resolved_total = int(total_ep) if total_ep is not None else existing_total
+            resolved_current = current_ep if current_ep is not None else self._existing(row, "CURRENT_EP", "current_ep")
+            if total_ep is not None:
+                # 用户修改总集数时，进度分母（TOTAL）必须同步；否则卡片仍显示旧总数。
+                resolved_lack = (
+                    max(0, resolved_total - int(resolved_current) + 1) if resolved_current else resolved_total
+                )
+            else:
+                resolved_lack = self._existing(row, "LACK", "lack", default=0)
             values.update(
                 {
                     "season": season or self._existing(row, "SEASON", "season", default=""),
-                    "total": self._existing(row, "TOTAL", "total", default=0),
-                    "lack": self._existing(row, "LACK", "lack", default=0),
-                    "total_ep": total_ep if total_ep is not None else self._existing(row, "TOTAL_EP", "total_ep"),
-                    "current_ep": current_ep
-                    if current_ep is not None
-                    else self._existing(row, "CURRENT_EP", "current_ep"),
+                    "total": resolved_total,
+                    "lack": resolved_lack,
+                    "total_ep": resolved_total,
+                    "current_ep": resolved_current,
                 }
             )
         code = repo.update(rssid=rssid, user=user, **values)
+        if (
+            code == 0
+            and mtype != ProviderMediaType.MOVIE
+            and self._tv_episode_repo is not None
+            and (total_ep is not None or current_ep is not None)
+        ):
+            missing = (
+                list(range(int(resolved_current), int(resolved_total) + 1))
+                if resolved_current and resolved_total >= int(resolved_current)
+                else []
+            )
+            try:
+                self._tv_episode_repo.update(int(rssid), missing)
+            except Exception as exc:  # noqa: BLE001 - 明细同步失败不回滚订阅主体
+                log.warn(f"[Subscribe]同步订阅 {rssid} 缺失集失败: {exc}")
         media_info = meta_info(title=title, mtype=mtype)
         media_info.title = title
         media_info.year = resolved_year

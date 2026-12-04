@@ -192,7 +192,7 @@ class SubscribeConfig(BaseModel):
     batch_workers: int = 3
     reconcile_interval: int = 900
     site_search_concurrency: int = 1
-    site_search_timeout: int = 30
+    site_search_timeout: int = 60
 
 
 class SecurityConfig(BaseModel):
@@ -212,12 +212,19 @@ class LaboratoryConfig(BaseModel):
     search_multi_language: bool = True
     chrome_enabled: bool = True
     chrome_server_host: str = ""
+    # 当前 Chrome 节点真实平台：linux / macos / windows。
+    # 跨平台浏览器指纹不能直接套到另一个平台，避免 UA/WebGL/平台自相矛盾。
+    chrome_platform: str = "linux"
     # nexus-chrome 访问凭证（API Key / 管理 token）：nexus-chrome 启用
     # AUTH_PASSWORD 后必填；也可作为 FP_ADMIN_TOKEN 用于画像配置中心推送。
     chrome_admin_token: str = ""
     # 浏览器自动化默认指纹画像：用户登录同步真实浏览器指纹后写入，
     # 全局后台流程（站点定时刷新 / RSS 自动化等无用户上下文场景）使用该指纹。
+    # 已废弃：不再读取，避免全局沿用“最后提交用户画像”；改用 chrome_native_profile_id。
     chrome_fp_profile_id: str = ""
+    # 节点基线指纹画像（可选）：未配置时使用 nexus-chrome 内置默认身份。
+    # 站点 fingerprint_source=native 或后台无用户上下文流程使用该画像。
+    chrome_native_profile_id: str = ""
     # ADR-014 身份解析体系灰度开关
     identity_index: bool = False  # P1 别名索引（get_all_names 走索引）
     identity_resolver: bool = False  # P2 统一识别决策流（BatchIdentifier → IdentityResolver）

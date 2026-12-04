@@ -38,6 +38,17 @@ class ProgressTracker:
         self._process_detail[ptype]["enable"] = False
         log.debug(f"[ProgressTracker] end: key={ptype}")
 
+    def set_extra(
+        self,
+        ptype: ProgressKey | str = ProgressKey.Search,
+        *,
+        target=None,
+    ):
+        if isinstance(ptype, Enum):
+            ptype = ptype.value
+        detail = self._process_detail.setdefault(ptype, {})
+        detail.setdefault("extra", {})["target"] = target
+
     def update(self, value=None, text=None, ptype: ProgressKey | str = ProgressKey.Search):
         if isinstance(ptype, Enum):
             ptype = ptype.value

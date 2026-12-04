@@ -56,8 +56,8 @@ class SiteUserInfo:
         self._site_favicon_service = site_favicon_service
         self._site_engine = site_engine
         self._message = message
-        self._thread_executor = thread_executor or ThreadExecutor(
-            max_workers=self._MAX_CONCURRENCY, name="site_refresh"
+        self._thread_executor = thread_executor or ThreadExecutor.named(
+            "site_refresh", max_workers=self._MAX_CONCURRENCY
         )
         self._rate_limiter = rate_limiter or RateLimitEngine(backend=MemoryTokenBucketBackend())
         self._system_config = SystemConfig()

@@ -22,6 +22,7 @@ class Transmission(_IDownloadClient):
     client_type = "transmission"
     # 下载器名称
     client_name = "Transmission"
+    color = "#F59E0B"
 
     config_schema = DownloaderConfigSchema(
         name="Transmission",

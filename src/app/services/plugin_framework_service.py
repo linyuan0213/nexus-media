@@ -400,6 +400,7 @@ class PluginFrameworkService:
                         "color": manifest.color,
                         "enabled": bool(orm_model.ENABLED),
                         "is_builtin": bool(orm_model.PATH and "builtin_plugins" in orm_model.PATH),
+                        "visibility": getattr(getattr(manifest.backend, "metadata", None), "visibility", "public"),
                         "installed": self._resolve_installed(orm_model),
                         "supports_run": manifest.backend.supports_run,
                         "has_config": bool(
@@ -510,6 +511,7 @@ class PluginFrameworkService:
                         "multiple": f.multiple,
                         "required": f.required,
                         "help": f.help,
+                        "show_if": f.show_if,
                     }
                 )
         return fields

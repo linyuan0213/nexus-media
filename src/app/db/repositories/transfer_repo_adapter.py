@@ -12,6 +12,7 @@ from app.domain.entities.transfer import (
     TransferUnknownEntity,
 )
 from app.schemas.media import TransferMediaDTO
+from app.utils.transfer_ledger import decode_ledger_id
 
 
 class TransferHistoryRepositoryAdapter:
@@ -22,6 +23,50 @@ class TransferHistoryRepositoryAdapter:
 
     def is_exists(self, source_path: str, source_filename: str, dest_path: str, dest_filename: str) -> bool:
         return self._repo.is_transfer_history_exists(source_path, source_filename, dest_path, dest_filename)
+
+    def get_ledger_destinations(self, source_path: str, source_filename: str, source_backend: str = "local"):
+        return self._repo.get_ledger_destinations(source_path, source_filename, source_backend)
+
+    def purge_ledger_by_dest(self, dest_path: str, dest_filename: str, at: str) -> None:
+        self._repo.purge_ledger_by_dest(dest_path, dest_filename, at)
+
+    def purge_ledger_by_id(self, ledger_id: int, at: str) -> bool:
+        return self._repo.purge_ledger_by_id(ledger_id, at)
+
+    def purge_all_ledger_history(self, at: str) -> int:
+        return self._repo.purge_all_ledger_history(at)
+
+    def update_ledger_file_state(
+        self, dest_path: str, dest_filename: str, target: str, state: str, at: str, *, user_deleted: bool = False
+    ) -> None:
+        self._repo.update_ledger_file_state(dest_path, dest_filename, target, state, at, user_deleted=user_deleted)
+
+    def update_ledger_file_state_by_id(
+        self, ledger_id: int, target: str, state: str, at: str, *, user_deleted: bool = False
+    ) -> None:
+        self._repo.update_ledger_file_state_by_id(ledger_id, target, state, at, user_deleted=user_deleted)
+
+    def update_ledger_checked_at(self, ledger_id: int, at: str) -> None:
+        self._repo.update_ledger_checked_at(ledger_id, at)
+
+    def ledger_history_available(self) -> bool:
+        return self._repo.ledger_history_available()
+
+    def get_ledger_history(
+        self, search: str | None, page: int, rownum: int, media_type: str | None = None
+    ) -> tuple[int, list[TransferHistoryEntity]]:
+        total, rows = self._repo.get_ledger_history(search, page, rownum, media_type)
+        entities = [e for e in [TransferHistoryEntity.from_ledger(r) for r in rows] if e is not None]
+        return total, entities
+
+    def get_ledger_info_by_id(self, ledger_id: int | None) -> TransferHistoryEntity | None:
+        return TransferHistoryEntity.from_ledger(self._repo.get_ledger_info_by_id(ledger_id))
+
+    def get_ledger_statistics(self, days: int = 30, include_sync: bool = False) -> list[tuple]:
+        return self._repo.get_ledger_statistics(days, include_sync=include_sync)
+
+    def get_ledger_series_statistics(self, days: int = 30, media_type: str | None = None) -> list[tuple]:
+        return self._repo.get_ledger_series_statistics(days, media_type)
 
     def insert(
         self, in_from: Enum, rmt_mode: str, in_path: str, out_path: str, dest: str, media_info: TransferMediaDTO
@@ -34,15 +79,15 @@ class TransferHistoryRepositoryAdapter:
         count, rows = self._repo.get_transfer_history(search, page, rownum, media_type)
         if not rows:
             return count, []
-        return count, [e for e in [TransferHistoryEntity.from_orm(r) for r in rows] if e is not None]
+        return count, [e for e in [TransferHistoryEntity.from_ledger(r) for r in rows] if e is not None]
 
     def get_by_id(self, logid: int) -> TransferHistoryEntity | None:
         row = self._repo.get_transfer_info_by_id(logid)
-        return TransferHistoryEntity.from_orm(row)
+        return TransferHistoryEntity.from_ledger(row)
 
     def get_by_dest_path(self, dest_path: str, filename: str | None = None) -> list[TransferHistoryEntity]:
         rows = self._repo.get_transfer_info_by_dest_path(dest_path, filename)
-        return [e for e in [TransferHistoryEntity.from_orm(r) for r in rows] if e is not None]
+        return [e for e in [TransferHistoryEntity.from_ledger(r) for r in rows] if e is not None]
 
     def get_transfer_info_by_dest_path(
         self, dest_path: str, filename: str | None = None
@@ -55,7 +100,7 @@ class TransferHistoryRepositoryAdapter:
         rows = self._repo.get_transfer_info_by(tmdbid, season, season_episode)
         if not rows:
             return []
-        return [e for e in [TransferHistoryEntity.from_orm(r) for r in rows] if e is not None]
+        return [e for e in [TransferHistoryEntity.from_ledger(r) for r in rows] if e is not None]
 
     def delete(self, logid: int) -> None:
         self._repo.delete_transfer_log_by_id(logid)
@@ -68,8 +113,10 @@ class TransferHistoryRepositoryAdapter:
         return self._repo.is_sync_in_history(path, dest)
 
     # 兼容旧Repository方法名
-    def insert_sync_history(self, path: str, src: str, dest: str) -> None:
-        self._repo.insert_sync_history(path, src, dest)
+    def insert_sync_history(
+        self, path: str, src: str, dest: str, src_backend: str = "local", dest_backend: str = "local"
+    ) -> None:
+        self._repo.insert_sync_history(path, src, dest, src_backend, dest_backend)
 
     # 兼容旧Repository方法名
     def delete_sync_history(self, path: str, dest: str) -> None:
@@ -79,13 +126,13 @@ class TransferHistoryRepositoryAdapter:
         row = self._repo.get_transfer_history_by_source_full_path(source_full_path)
         if not row:
             return None
-        return TransferHistoryEntity.from_orm(row)
+        return TransferHistoryEntity.from_ledger(row)
 
     def get_by_source_dir(self, source_dir: str) -> list[TransferHistoryEntity]:
         rows = self._repo.get_transfer_history_by_source_dir(source_dir)
         if not rows:
             return []
-        return [e for e in [TransferHistoryEntity.from_orm(r) for r in rows] if e is not None]
+        return [e for e in [TransferHistoryEntity.from_ledger(r) for r in rows] if e is not None]
 
     # 兼容旧Repository方法名
     def get_transfer_info_by(
@@ -94,7 +141,7 @@ class TransferHistoryRepositoryAdapter:
         rows = self._repo.get_transfer_info_by(tmdbid, season, season_episode)
         if not rows:
             return None
-        return [e for e in [TransferHistoryEntity.from_orm(r) for r in rows] if e is not None]
+        return [e for e in [TransferHistoryEntity.from_ledger(r) for r in rows] if e is not None]
 
     def get_transfer_info_by_ref(
         self,
@@ -106,7 +153,7 @@ class TransferHistoryRepositoryAdapter:
         rows = self._repo.get_transfer_info_by_ref(ref, season, season_episode, media_type)
         if not rows:
             return None
-        return [e for e in [TransferHistoryEntity.from_orm(r) for r in rows] if e is not None]
+        return [e for e in [TransferHistoryEntity.from_ledger(r) for r in rows] if e is not None]
 
     def get_contiguous_transferred_episode_by_tmdb(self, tmdbid, season: int | None = None, start: int = 1) -> int:
         """查询某季已成功转移的连续集数（重订阅续订用，季包保守记 start）."""
@@ -121,10 +168,11 @@ class TransferHistoryRepositoryAdapter:
     ) -> int:
         return self._repo.get_contiguous_transferred_episode_by_ref(ref, season, media_type=media_type, start=start)
 
-    # 兼容旧Repository方法名
     def get_transfer_info_by_id(self, logid: int | None) -> TransferHistoryEntity | None:
-        row = self._repo.get_transfer_info_by_id(logid)
-        return TransferHistoryEntity.from_orm(row)
+        ledger_id = decode_ledger_id(logid)
+        if ledger_id is not None:
+            return TransferHistoryEntity.from_ledger(self._repo.get_ledger_info_by_id(ledger_id))
+        return TransferHistoryEntity.from_ledger(self._repo.get_transfer_info_by_id(logid))
 
     def update_transfer_history_poster(self, logid: int | None, poster: str) -> None:
         self._repo.update_transfer_history_poster(logid, poster)
@@ -152,7 +200,7 @@ class TransferHistoryRepositoryAdapter:
         self, search: str | None, page: int, rownum: int, media_type: str | None = None
     ) -> tuple[int, list[TransferHistoryEntity]]:
         total, rows = self._repo.get_transfer_history(search, page, rownum, media_type)
-        entities = [e for e in [TransferHistoryEntity.from_orm(r) for r in rows] if e is not None]
+        entities = [e for e in [TransferHistoryEntity.from_ledger(r) for r in rows] if e is not None]
         return total, entities
 
     def delete_transfer_log_by_id(self, logid: int) -> None:
@@ -166,11 +214,11 @@ class TransferHistoryRepositoryAdapter:
         self._repo.delete_transfer()
 
     # 兼容旧Repository方法名
-    def get_transfer_statistics(self, days: int = 30) -> list[tuple]:
-        return self._repo.get_transfer_statistics(days)
+    def get_transfer_statistics(self, days: int = 30, include_sync: bool = False) -> list[tuple]:
+        return self._repo.get_transfer_statistics(days, include_sync=include_sync)
 
-    def get_transfer_series_statistics(self, days: int = 30) -> list[tuple]:
-        return self._repo.get_transfer_series_statistics(days)
+    def get_transfer_series_statistics(self, days: int = 30, media_type: str | None = None) -> list[tuple]:
+        return self._repo.get_transfer_series_statistics(days, media_type)
 
     def delete_transfer_unknown(self, tid: int | None) -> None:
         self._repo.delete_transfer_unknown(tid)
@@ -227,8 +275,11 @@ class TransferHistoryRepositoryAdapter:
         dest: str,
         media_info: TransferMediaDTO,
         dst_backend: str | None = None,
+        src_backend: str | None = None,
     ) -> None:
-        self._repo.insert_transfer_history(in_from, rmt_mode, in_path, out_path, dest, media_info, dst_backend)
+        self._repo.insert_transfer_history(
+            in_from, rmt_mode, in_path, out_path, dest, media_info, dst_backend, src_backend
+        )
 
 
 class TransferUnknownRepositoryAdapter:

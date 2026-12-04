@@ -257,8 +257,7 @@ class MediaRecommendationService:
                 "tmdbid": item.TMDBID,
                 "title": item.TITLE,
                 "type": (
-                    resolved := media_type_registry.resolve_profile(getattr(item, "CONTENT_PROFILE", None))
-                    or media_type_registry.resolve(item.TYPE, getattr(item, "CONTENT_PROFILE", None))
+                    resolved := media_type_registry.resolve_for(item.TYPE, getattr(item, "CONTENT_PROFILE", None))
                 ).content_type.value,
                 "media_type": resolved.display_name,
                 "media_type_key": resolved.key,

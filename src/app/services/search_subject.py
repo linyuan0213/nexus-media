@@ -31,7 +31,7 @@ class SearchSubject:
         provider = str(anchor_provider or "").strip()
         external = str(external_id or "").strip()
 
-        descriptor = media_type_registry.resolve_profile(profile) or media_type_registry.resolve(media_type, profile)
+        descriptor = media_type_registry.resolve_for(media_type, profile)
         code_identity = (
             descriptor.code_identity
             or profile not in _TITLE_PROFILES

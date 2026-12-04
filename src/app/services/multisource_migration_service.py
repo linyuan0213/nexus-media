@@ -3,7 +3,7 @@
 适用升级到 ADR-025 后的旧库：
 - 订阅表：DB:/BG: 从 TMDBID 拆到 anchor 字段，TMDBID 置 NULL
 - 下载历史：DB:/BG: 置空 TMDBID，写 anchor + identity
-- 转移历史：非 TMDB 锚点 TMDBID 置 0，写 anchor + identity
+- 转移账本：非 TMDB 锚点 TMDBID 置 0，写 anchor + identity
 - 已有 anchor 但缺 identity 的行补 identity
 
 默认 dry-run；--apply 才写库。
@@ -17,7 +17,7 @@ from typing import Any
 from app.db.models.download import DOWNLOADHISTORY
 from app.db.models.library_rename import LIBRARYMEDIAMETADATA
 from app.db.models.subscribe import SubscribeMovies, SubscribeTvs
-from app.db.models.transfer import TRANSFERHISTORY
+from app.db.models.transfer import TRANSFERLEDGER
 from app.db.repositories.base_repository import BaseRepository
 from app.db.repositories.media_identity_repository import MediaIdentityRepository
 from app.domain.media_types import ProviderMediaType
@@ -68,7 +68,10 @@ class MultiSourceMigrationService(BaseRepository):
             rows.extend(("subscribe_movies", row) for row in db.query(SubscribeMovies).all())
             rows.extend(("subscribe_tvs", row) for row in db.query(SubscribeTvs).all())
             rows.extend(("download_history", row) for row in db.query(DOWNLOADHISTORY).all())
-            rows.extend(("transfer_history", row) for row in db.query(TRANSFERHISTORY).all())
+            rows.extend(
+                ("transfer_ledger", row)
+                for row in db.query(TRANSFERLEDGER).filter(TRANSFERLEDGER.ORIGIN == "transfer").all()
+            )
             rows.extend(("library_metadata", row) for row in db.query(LIBRARYMEDIAMETADATA).all())
             if limit is not None:
                 rows = rows[:limit]

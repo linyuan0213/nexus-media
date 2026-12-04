@@ -9,6 +9,9 @@ meta_info() 是纯函数（标题+副标题 → MediaInfo），同一批种子�
 反序列化副本，避免共享污染。
 """
 
+import hashlib
+from pathlib import Path
+
 import log
 from app.domain.media_types import ProviderMediaType
 from app.infrastructure.cache_system import get_cache_manager
@@ -19,7 +22,23 @@ from app.utils import StringUtils
 _TTL = 24 * 3600
 
 # 解析规则版本：规则变更（如集号/季号提取修复）时 +1，使旧缓存自动失效
-_PARSER_VERSION = 5
+_PARSER_VERSION = 8
+
+
+def _parser_fingerprint() -> str:
+    """解析器源码指纹：规则文件改动时自动失效，避免只靠人工递增版本漏掉。"""
+    root = Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*.py")):
+        try:
+            digest.update(path.relative_to(root).as_posix().encode("utf-8"))
+            digest.update(path.read_bytes())
+        except OSError:
+            continue
+    return digest.hexdigest()[:12]
+
+
+_PARSER_FINGERPRINT = _parser_fingerprint()
 
 
 class ParseCache:
@@ -29,7 +48,7 @@ class ParseCache:
     @staticmethod
     def _key(title: str, subtitle: str | None, mtype: ProviderMediaType | None) -> str:
         raw = f"{title}\x00{subtitle or ''}\x00{mtype.value if mtype else ''}"
-        return f"parse:v{_PARSER_VERSION}:{StringUtils.md5_hash(raw)}"
+        return f"parse:v{_PARSER_VERSION}:{_PARSER_FINGERPRINT}:{StringUtils.md5_hash(raw)}"
 
     def parse(self, title: str, subtitle: str | None = None, mtype: ProviderMediaType | None = None) -> MediaInfo:
         """带缓存的 meta_info：命中返回独立副本，未命中解析后写缓存"""

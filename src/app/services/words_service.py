@@ -8,6 +8,7 @@ import time
 from typing import Any
 
 from app.core.exceptions import ResourceAlreadyExistsError, ResourceNotFoundError, ValidationError
+from app.db.repositories.identity_resolver import IdentityResolver
 from app.domain.entities.word import CustomWordEntity
 from app.domain.media_types import ProviderMediaType
 from app.domain.word_processor import process_title, set_words_info
@@ -75,37 +76,55 @@ class WordsService:
 
     # ---------- 词组操作 ----------
 
-    def add_word_group(self, tmdb_id: int, tmdb_type: str) -> None:
-        if tmdb_type == "tv":
-            if self.is_custom_word_group_existed(tmdbid=tmdb_id, gtype=2):
-                raise ResourceAlreadyExistsError("识别词组（TMDB ID）已存在")
-            tmdb_info = self._metadata_gateway.details("tmdb", tmdb_id, media_type=ProviderMediaType.SERIES)
-            if not tmdb_info:
-                raise ResourceNotFoundError("添加失败，无法查询到TMDB信息")
-            air_date = tmdb_info.get("first_air_date") or ""
-            self.insert_custom_word_groups(
-                title=tmdb_info.get("name") or "",
-                year=air_date[:4],
-                gtype=2,
-                tmdbid=tmdb_id,
-                season_count=tmdb_info.get("number_of_seasons") or 0,
-            )
-        elif tmdb_type == "movie":
-            if self.is_custom_word_group_existed(tmdbid=tmdb_id, gtype=1):
-                raise ResourceAlreadyExistsError("识别词组（TMDB ID）已存在")
-            tmdb_info = self._metadata_gateway.details("tmdb", tmdb_id, media_type=ProviderMediaType.MOVIE)
-            if not tmdb_info:
-                raise ResourceNotFoundError("添加失败，无法查询到TMDB信息")
-            release_date = tmdb_info.get("release_date") or ""
-            self.insert_custom_word_groups(
-                title=tmdb_info.get("title") or "",
-                year=release_date[:4],
-                gtype=1,
-                tmdbid=tmdb_id,
-                season_count=0,
-            )
+    def add_word_group(
+        self,
+        tmdb_id: int | None,
+        tmdb_type: str,
+        *,
+        provider: str | None = None,
+        external_id: str | None = None,
+        content_profile: str | None = None,
+    ) -> None:
+        gtype = 2 if str(tmdb_type).lower() in {"tv", "anime", "series"} else 1
+        media_type = ProviderMediaType.SERIES if gtype == 2 else ProviderMediaType.MOVIE
+        source_provider = str(provider or ("tmdb" if tmdb_id else "")).strip()
+        source_external = str(external_id or tmdb_id or "").strip()
+        if not source_provider or not source_external:
+            raise ValidationError("缺少媒体身份")
+        info = self._metadata_gateway.details(source_provider, source_external, media_type=media_type)
+        if not info:
+            raise ResourceNotFoundError("添加失败，无法查询到媒体信息")
+        title = info.get("name") or info.get("title") or ""
+        date_value = info.get("first_air_date") or info.get("release_date") or ""
+        year = str(date_value)[:4]
+        profile = str(info.get("content_profile") or content_profile or "default")
+        resolved = IdentityResolver().resolve_values(
+            provider=source_provider,
+            external_id=source_external,
+            title=title,
+            year=year,
+            media_type=media_type.value,
+            content_profile=profile,
+            allow_local=False,
+        )
+        identity_id = resolved.identity_id or None
+        if identity_id:
+            existed = self.group_repo.is_custom_word_group_existed(identity_id=identity_id, gtype=gtype)
         else:
-            raise ValidationError("无法识别媒体类型")
+            existed = self.is_custom_word_group_existed(tmdbid=int(tmdb_id or 0), gtype=gtype)
+        if existed:
+            raise ResourceAlreadyExistsError("识别词组（媒体身份）已存在")
+        self.insert_custom_word_groups(
+            title=title,
+            year=year,
+            gtype=gtype,
+            tmdbid=int(tmdb_id or 0),
+            season_count=int(info.get("number_of_seasons") or 0),
+            identity_id=identity_id,
+            anchor_provider=source_provider,
+            anchor_external_id=source_external,
+            content_profile=profile,
+        )
 
     def delete_word_group(self, gid: int) -> None:
         self.group_repo.delete_custom_word_group(gid=gid)
@@ -441,11 +460,16 @@ class WordsService:
             gid = g.ID
             name = f"{g.TITLE} ({g.YEAR})"
             gtype = g.TYPE
-            link = (
-                f"https://www.themoviedb.org/movie/{g.TMDBID}"
-                if gtype == 1
-                else f"https://www.themoviedb.org/tv/{g.TMDBID}"
-            )
+            media_type = ProviderMediaType.MOVIE if gtype == 1 else ProviderMediaType.SERIES
+            link = ""
+            if g.ANCHOR_PROVIDER and g.ANCHOR_EXTERNAL_ID:
+                link = self._metadata_gateway.provider_detail_url(g.ANCHOR_PROVIDER, g.ANCHOR_EXTERNAL_ID, media_type)
+            elif g.TMDBID:
+                link = (
+                    f"https://www.themoviedb.org/movie/{g.TMDBID}"
+                    if gtype == 1
+                    else f"https://www.themoviedb.org/tv/{g.TMDBID}"
+                )
             words = []
             words_info = self.get_custom_words(gid=gid)
             for w in words_info:
@@ -472,6 +496,12 @@ class WordsService:
                     "link": link,
                     "type": g.TYPE,
                     "seasons": g.SEASON_COUNT,
+                    "anchor_provider": g.ANCHOR_PROVIDER,
+                    "anchor_external_id": g.ANCHOR_EXTERNAL_ID,
+                    "content_profile": g.CONTENT_PROFILE,
+                    "provider_label": (
+                        self._metadata_gateway.provider_display_name(g.ANCHOR_PROVIDER) if g.ANCHOR_PROVIDER else ""
+                    ),
                     "words": words,
                 }
             )
@@ -513,10 +543,22 @@ class WordsService:
     def get_custom_word_groups(self, gid=None, tmdbid=None, gtype=None):
         return self.group_repo.get_custom_word_groups(gid=gid, tmdbid=tmdbid, gtype=gtype)
 
-    def is_custom_word_group_existed(self, tmdbid=None, gtype=None):
-        return self.group_repo.is_custom_word_group_existed(tmdbid=tmdbid, gtype=gtype)
+    def is_custom_word_group_existed(self, tmdbid=None, gtype=None, identity_id=None):
+        return self.group_repo.is_custom_word_group_existed(tmdbid=tmdbid, gtype=gtype, identity_id=identity_id)
 
-    def insert_custom_word_groups(self, title, year, gtype, tmdbid, season_count, note=None):
+    def insert_custom_word_groups(
+        self,
+        title,
+        year,
+        gtype,
+        tmdbid,
+        season_count,
+        note=None,
+        identity_id=None,
+        anchor_provider=None,
+        anchor_external_id=None,
+        content_profile=None,
+    ):
         ret = self.group_repo.insert_custom_word_groups(
             title=title,
             year=year,
@@ -524,6 +566,10 @@ class WordsService:
             tmdbid=tmdbid,
             season_count=season_count,
             note=note,
+            identity_id=identity_id,
+            anchor_provider=anchor_provider,
+            anchor_external_id=anchor_external_id,
+            content_profile=content_profile,
         )
         self._refresh()
         return ret

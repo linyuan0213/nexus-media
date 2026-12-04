@@ -36,7 +36,6 @@ from api.deps import (
     get_system_config_service,
     get_system_info_service,
     get_system_lifecycle_service,
-    get_system_scheduler_service,
     get_thread_executor,
     get_user_manage_service,
     get_web_search_service,
@@ -80,7 +79,6 @@ from app.services.system_service import (
     MessageClientService,
     MessageSenderService,
     SystemInfoService,
-    get_commands,
     restart_server,
 )
 from app.services.system_service import (
@@ -798,10 +796,10 @@ def set_default_mediaserver(
 def sch(
     req: SchedulerRequest,
     current_user: UserContext = Depends(require_permission("setting:update")),
-    svc=Depends(get_system_scheduler_service),
+    svc=Depends(get_system_lifecycle_service),
 ):
     try:
-        msg = svc.start_service(item=req.item)
+        msg = svc.run_scheduler_command(req.item)
         return success(data={"msg": msg, "item": req.item})
     except ResourceNotFoundError as e:
         return fail(msg=e.message)
@@ -881,6 +879,7 @@ async def search_progress(session_id: str):
                 val,
                 detail.get("text", ""),
                 json.dumps(detail.get("sites"), ensure_ascii=False, sort_keys=True),
+                json.dumps(detail.get("target"), ensure_ascii=False, sort_keys=True),
             )
             now = loop.time()
             if signature != last_sig:
@@ -934,7 +933,7 @@ def clear_cache(
             return fail(msg=f"缓存不存在: {req.name}")
         return success(message=f"已清理缓存: {req.name}")
     manager.clear_all()
-    return success(message="已清理全部缓存")
+    return success(message="已清理全部业务缓存（保留登录/权限缓存）")
 
 
 def _flatten_config(cfg: dict, prefix: str = "") -> dict:
@@ -1172,13 +1171,13 @@ def user_manager(
     return fail(code=ErrorCode.OPERATION_FAILED, success=False, message=result.message or "操作失败")
 
 
-@router.post("/commands", response_model=CommonResponse, summary="获取系统命令列表")
+@router.post("/commands", response_model=CommonResponse, summary="获取可执行调度命令列表")
 def system_commands(
     current_user: UserContext = Depends(require_any_permission("setting:view", "setting:update")),
+    svc=Depends(get_system_lifecycle_service),
 ):
-    """获取系统命令列表"""
-    cmds = get_commands()
-    return success(data=cmds)
+    """获取调度器真实支持的命令，避免展示无法执行的 IM 命令."""
+    return success(data=svc.supported_scheduler_commands())
 
 
 @router.post("/status", response_model=CommonResponse, summary="获取系统状态")

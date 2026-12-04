@@ -227,13 +227,14 @@ class BuiltinIndexer(IndexerClientBase):
             else str(_filter_args.get("content_profile") or "")
         )
         try:
-            with get_site_search_gate().acquire(indexer.siteid, timeout=30.0):
+            with get_site_search_gate().acquire(indexer.siteid):
                 error_flag, result_array, last_error = self.__search_via_engine(
                     search_word=search_word,
                     indexer=indexer,
                     mtype=mtype,
                     content_profile=content_profile,
                     paginate=True,
+                    user_id=_filter_args.get("user_id"),
                 )
         except SiteSearchBusyError:
             log.warn(f"[{self.client_name}]{indexer.name} 搜索排队超时，本轮跳过")
@@ -329,6 +330,7 @@ class BuiltinIndexer(IndexerClientBase):
         paginate=False,
         page_size=100,
         content_profile=None,
+        user_id=None,
     ):
         """执行站点搜索，返回 (error_flag, result_array, last_error) — last_error 为局部值，避免并发共享污染"""
         engine = self._site_engine
@@ -336,6 +338,8 @@ class BuiltinIndexer(IndexerClientBase):
         if not site_def or not (site_def.api or site_def.html):
             return True, [], ""
         user_config = self._build_user_config(indexer)
+        if user_id is not None:
+            user_config["user_id"] = user_id
         searcher = create_searcher(indexer.domain, site_engine=self._site_engine, user_config=user_config)
         if not searcher:
             return True, [], ""

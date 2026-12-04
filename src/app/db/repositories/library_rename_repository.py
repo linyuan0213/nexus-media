@@ -8,12 +8,14 @@ from app.db.models import (
     LIBRARYMEDIAMETADATA,
     LIBRARYRENAMEITEM,
     LIBRARYRENAMEJOB,
-    TRANSFERHISTORY,
+    TRANSFERLEDGER,
 )
 from app.db.repositories.base_repository import BaseRepository
 from app.db.repositories.identity_resolver import IdentityResolver
 from app.domain.metadata_policy import ANCHOR_POLICY
+from app.domain.season import episode_range, season_number
 from app.utils.json_utils import JsonUtils
+from app.utils.transfer_ledger import placement_keys
 
 
 def path_hash(path: str) -> str:
@@ -192,15 +194,16 @@ class LibraryRenameRepository(BaseRepository):
 
     # ---------- history ----------
 
-    def get_history_by_dest(self, dest_path: str, dest_filename: str) -> list[TRANSFERHISTORY]:
+    def get_history_by_dest(self, dest_path: str, dest_filename: str) -> list[TRANSFERLEDGER]:
         with self.session() as db:
             return (
-                db.query(TRANSFERHISTORY)
+                db.query(TRANSFERLEDGER)
                 .filter(
-                    TRANSFERHISTORY.DEST_PATH == dest_path,
-                    TRANSFERHISTORY.DEST_FILENAME == dest_filename,
+                    TRANSFERLEDGER.ORIGIN == "transfer",
+                    TRANSFERLEDGER.DEST_PATH == dest_path,
+                    TRANSFERLEDGER.DEST_FILENAME == dest_filename,
                 )
-                .order_by(TRANSFERHISTORY.DATE.desc(), TRANSFERHISTORY.ID.desc())
+                .order_by(TRANSFERLEDGER.LAST_AT.desc(), TRANSFERLEDGER.ID.desc())
                 .all()
             )
 
@@ -213,17 +216,42 @@ class LibraryRenameRepository(BaseRepository):
         category: str | None = None,
     ) -> int:
         with self.session() as db:
-            values: dict[str, Any] = {"DEST_PATH": new_path, "DEST_FILENAME": new_filename}
-            if category is not None:
-                values["CATEGORY"] = category
-            return (
-                db.query(TRANSFERHISTORY)
+            rows = (
+                db.query(TRANSFERLEDGER)
                 .filter(
-                    TRANSFERHISTORY.DEST_PATH == old_path,
-                    TRANSFERHISTORY.DEST_FILENAME == old_filename,
+                    TRANSFERLEDGER.ORIGIN == "transfer",
+                    TRANSFERLEDGER.DEST_PATH == old_path,
+                    TRANSFERLEDGER.DEST_FILENAME == old_filename,
                 )
-                .update(cast(Any, values))
+                .all()
             )
+            updated = 0
+            for row in rows:
+                _, dest_key, ledger_key = placement_keys(
+                    source_backend=row.SOURCE_BACKEND or "local",
+                    source_path=row.SOURCE_PATH,
+                    source_filename=row.SOURCE_FILENAME,
+                    dest_backend=row.DEST_BACKEND or "local",
+                    dest_path=new_path,
+                    dest_filename=new_filename,
+                )
+                conflict = (
+                    db.query(TRANSFERLEDGER.ID)
+                    .filter(TRANSFERLEDGER.LEDGER_KEY == ledger_key, TRANSFERLEDGER.ID != row.ID)
+                    .first()
+                )
+                if conflict:
+                    db.delete(row)
+                    updated += 1
+                    continue
+                row.DEST_PATH = new_path
+                row.DEST_FILENAME = new_filename
+                row.DEST_KEY = dest_key
+                row.LEDGER_KEY = ledger_key
+                if category is not None:
+                    row.CATEGORY = category
+                updated += 1
+            return updated
 
     # ---------- metadata cache ----------
 
@@ -258,6 +286,8 @@ class LibraryRenameRepository(BaseRepository):
             content_profile=data.get("content_profile"),
             allow_local=False,
         )
+        season_no = season_number(data.get("season"))
+        episode_no, episode_end = episode_range(data.get("episode"))
         values = {
             "BACKEND_ID": str(backend_id or "local"),
             "PATH": path,
@@ -274,6 +304,9 @@ class LibraryRenameRepository(BaseRepository):
             "NAMING_PROFILE": data.get("naming_profile"),
             "SEASON": str(data.get("season") or ""),
             "EPISODE": str(data.get("episode") or ""),
+            "SEASON_NUMBER": season_no,
+            "EPISODE_NUMBER": episode_no,
+            "EPISODE_END": episode_end,
             "SEASON_EPISODE_COUNT": data.get("season_episode_count"),
             "SOURCE_FILENAME": data.get("source_filename"),
             "METADATA_SOURCE": str(data.get("metadata_source") or ""),

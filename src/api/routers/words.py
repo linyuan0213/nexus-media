@@ -23,8 +23,11 @@ router = APIRouter()
 
 
 class AddCustomWordGroupRequest(BaseModel):
-    tmdb_id: int
+    tmdb_id: int | None = None
     tmdb_type: str
+    provider: str | None = None
+    external_id: str | None = None
+    content_profile: str | None = None
 
 
 class AddOrEditCustomWordRequest(BaseModel):
@@ -90,7 +93,13 @@ def add_custom_word_group(
     svc: WordsService = Depends(get_words_service),
 ):
     try:
-        svc.add_word_group(tmdb_id=req.tmdb_id, tmdb_type=req.tmdb_type)
+        svc.add_word_group(
+            tmdb_id=req.tmdb_id,
+            tmdb_type=req.tmdb_type,
+            provider=req.provider,
+            external_id=req.external_id,
+            content_profile=req.content_profile,
+        )
         return success()
     except (ResourceAlreadyExistsError, ResourceNotFoundError, ValidationError) as e:
         return fail(msg=e.message)

@@ -37,7 +37,11 @@ class DOWNLOADHISTORY(Base):
     YEAR: Mapped[str] = mapped_column(String(255))
     TYPE: Mapped[str] = mapped_column(String(255))
     TMDBID: Mapped[str] = mapped_column(String(255))
+    # 旧显示列（S## E##）；业务查询统一使用数值列
     SE: Mapped[str] = mapped_column(String(255))
+    SEASON_NUMBER: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    EPISODE_NUMBER: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    EPISODE_END: Mapped[int | None] = mapped_column(Integer, nullable=True)
     VOTE: Mapped[str] = mapped_column(String(255))
     POSTER: Mapped[str] = mapped_column(String(255))
     OVERVIEW: Mapped[str] = mapped_column(Text)

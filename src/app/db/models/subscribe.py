@@ -24,7 +24,9 @@ class SubscribeHistory(Base):
     NAME: Mapped[str] = mapped_column(String(255))
     YEAR: Mapped[str] = mapped_column(String(255))
     TMDBID: Mapped[str] = mapped_column(String(255))
+    # 旧显示列（S##）；业务查询统一使用 SEASON_NUMBER
     SEASON: Mapped[str] = mapped_column(String(255))
+    SEASON_NUMBER: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     IMAGE: Mapped[str] = mapped_column(String(255))
     DESC: Mapped[str | None] = mapped_column(Text, nullable=True)
     TOTAL: Mapped[int] = mapped_column(Integer)
@@ -112,8 +114,12 @@ class SubscribeTorrents(Base):
     TYPE: Mapped[str] = mapped_column(String(255))
     TITLE: Mapped[str] = mapped_column(String(255))
     YEAR: Mapped[str] = mapped_column(String(10))
+    # 旧显示列；业务比较统一使用 *_NUMBER
     SEASON: Mapped[str] = mapped_column(String(10))
     EPISODE: Mapped[str] = mapped_column(String(10))
+    SEASON_NUMBER: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    EPISODE_NUMBER: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    EPISODE_END: Mapped[int | None] = mapped_column(Integer, nullable=True)
     IDENTITY_ID: Mapped[str | None] = mapped_column(String(26), nullable=True)
     SERIES_KEY: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
     ANCHOR_PROVIDER: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -125,11 +131,11 @@ class SubscribeTvs(Base):
     __tablename__ = "SUBSCRIBE_TVS"
     __table_args__ = (
         Index(
-            "UQ_SUBSCRIBE_TVS_USER_ANCHOR_SEASON",
+            "UQ_SUBSCRIBE_TVS_USER_ANCHOR_SEASON_NUMBER",
             "USER_ID",
             "ANCHOR_PROVIDER",
             "ANCHOR_EXTERNAL_ID",
-            "SEASON",
+            "SEASON_NUMBER",
             unique=True,
         ),
         Index("INDX_SUBSCRIBE_TVS_IDENTITY", "IDENTITY_ID"),
@@ -142,7 +148,9 @@ class SubscribeTvs(Base):
     NAME: Mapped[str] = mapped_column(String(255), index=True)
     YEAR: Mapped[str] = mapped_column(String(255), nullable=True)
     KEYWORD: Mapped[str] = mapped_column(String(255), nullable=True)
+    # 旧显示列（S##）；业务查询/唯一性判定统一使用 SEASON_NUMBER
     SEASON: Mapped[str] = mapped_column(String(255), nullable=True)
+    SEASON_NUMBER: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     TMDBID: Mapped[str] = mapped_column(String(255), index=True, nullable=True)
     IMAGE: Mapped[str] = mapped_column(String(255), nullable=True)
     # 站点列表为 JSON 数组，站点多时会超过 varchar(255)
@@ -193,14 +201,26 @@ class SubscribeTvEpisodes(Base):
         Integer, ForeignKey("RBAC_USERS.ID", ondelete="CASCADE"), nullable=True, index=True
     )
     RSSID: Mapped[str] = mapped_column(String(255), index=True)
-    # 集号列表（如 1,2,3,...）可能很长，MySQL 下 varchar(255) 会溢出
-    EPISODES: Mapped[str] = mapped_column(Text)
     IDENTITY_ID: Mapped[str | None] = mapped_column(String(26), nullable=True)
     ANCHOR_PROVIDER: Mapped[str | None] = mapped_column(String(64), nullable=True)
     ANCHOR_EXTERNAL_ID: Mapped[str | None] = mapped_column(String(255), nullable=True)
     CONTENT_PROFILE: Mapped[str | None] = mapped_column(String(64), nullable=True)
     PROVIDER: Mapped[str | None] = mapped_column(String(64), nullable=True)
     METADATA_REF: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+
+class SubscribeTvEpisodeItem(Base):
+    """订阅缺失集明细：每行一个 int 集号，替代 CSV EPISODES 列."""
+
+    __tablename__ = "SUBSCRIBE_TV_EPISODE_ITEMS"
+    __table_args__ = (
+        Index("UQ_SUBSCRIBE_TV_EPISODE_ITEM", "RSSID", "EPISODE", unique=True),
+        Index("INDX_SUBSCRIBE_TV_EPISODE_ITEM_RSSID", "RSSID"),
+    )
+
+    ID: Mapped[int] = mapped_column(Integer, Sequence("ID"), primary_key=True)
+    RSSID: Mapped[str] = mapped_column(String(255))
+    EPISODE: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class SubscribeSearchCursor(Base):
