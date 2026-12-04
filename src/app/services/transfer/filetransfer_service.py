@@ -467,7 +467,7 @@ class FileTransferService:
         try:
             self._engine._execute(in_file, new_file, operation)
             return 0, ""
-        except (ServiceError, RepositoryError, DomainError):
+        except ServiceError, RepositoryError, DomainError:
             raise
         except Exception as e:
             log.error(f"[Rmt]link_sync_file 失败：{e}")
@@ -1675,7 +1675,7 @@ class FileTransferService:
                     text=f"{file_name} 转移完成",
                 )
 
-            except (ServiceError, RepositoryError, DomainError):
+            except ServiceError, RepositoryError, DomainError:
                 raise
             except Exception as err:
                 ExceptionUtils.exception_traceback(err)
@@ -1743,7 +1743,7 @@ class FileTransferService:
                 payload=MediaEpisodeTransferredPayload(
                     tmdb_id=media.tmdb_id,
                     title=media.title,
-                    season=media.get_season_seq(),
+                    season_number=int(media.get_season_seq() or 0) or None,
                     episodes=media.get_episode_list(),
                     total_episodes=media.total_episodes,
                     media_type=media.type.value if media.type else None,
@@ -1826,7 +1826,7 @@ class FileTransferService:
         """判断某集是否已存在于转移历史（支持 S01E01 与 S01E01-E05 格式）."""
         try:
             target = int(episode)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return False
         for h in history or []:
             se = str(getattr(h, "season_episode", None) or "")
@@ -1836,7 +1836,7 @@ class FileTransferService:
             try:
                 begin = int(match.group(1))
                 end = int(match.group(2)) if match.group(2) else begin
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
             if begin <= target <= end:
                 return True
@@ -1881,7 +1881,7 @@ class FileTransferService:
                 return False
             latest = max(time.mktime(time.strptime(value, "%Y-%m-%d %H:%M:%S")) for value in dates)
             return os.path.getmtime(source_full_path) > latest + 5
-        except (OSError, ValueError, Exception):  # noqa: BLE001 - 历史/文件异常时按旧任务处理
+        except OSError, ValueError, Exception:  # noqa: BLE001 - 历史/文件异常时按旧任务处理
             return False
 
     def _source_transferred_path(self, source_full_path: str, dst_backend=None) -> str:
@@ -2346,7 +2346,7 @@ class FileTransferService:
             for entity in self._sync_repo.get_all():
                 if str(entity.dest or "") == dest:
                     return str(entity.dst_backend or "local") or "local"
-        except (ServiceError, RepositoryError, DomainError):
+        except ServiceError, RepositoryError, DomainError:
             raise
         except Exception:
             log.error("[Rmt]获取同步配置失败，无法根据目的目录识别目标后端，默认使用 local")

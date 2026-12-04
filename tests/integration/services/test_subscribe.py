@@ -340,7 +340,7 @@ class TestSubscribeHistoryService:
         subscribe = MagicMock()
         rss_helper = MagicMock()
         svc = SubscribeHistoryService(history_repo=repo, subscribe=subscribe, rss_helper=rss_helper)
-        svc.truncate()
+        svc.truncate(MagicMock(user_id=1))
         rss_helper.truncate_rss_history.assert_called_once()
         subscribe.truncate_rss_episodes.assert_called_once()
 

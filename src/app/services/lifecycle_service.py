@@ -15,7 +15,7 @@ from app.db.models.download import DOWNLOADHISTORY
 from app.db.models.lifecycle import MediaLifecycleEvent
 from app.db.models.media_sync import MEDIASYNCITEMS
 from app.db.models.subscribe import SubscribeHistory
-from app.db.models.transfer import TRANSFERHISTORY
+from app.db.models.transfer import TRANSFERLEDGER
 from app.db.repositories.base_repository import BaseRepository
 from app.db.repositories.download_repository import DownloadRepository
 from app.db.repositories.lifecycle_repository import LifecycleRepository
@@ -275,7 +275,7 @@ class LifecycleProjector:
         if hasattr(media, "get_season_seq"):
             try:
                 season = int(media.get_season_seq() or 0)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 season = 0
         episodes = list(media.get_episode_list()) if hasattr(media, "get_episode_list") else []
         if not episodes:
@@ -380,7 +380,7 @@ class LifecycleReconciler:
         count = 0
         with BaseRepository().readonly() as db:
             downloads = db.query(DOWNLOADHISTORY).order_by(DOWNLOADHISTORY.ID.desc()).limit(max(1, int(limit))).all()
-            transfers = db.query(TRANSFERHISTORY).order_by(TRANSFERHISTORY.ID.desc()).limit(max(1, int(limit))).all()
+            transfers = db.query(TRANSFERLEDGER).order_by(TRANSFERLEDGER.ID.desc()).limit(max(1, int(limit))).all()
             subscriptions = (
                 db.query(SubscribeHistory).order_by(SubscribeHistory.ID.desc()).limit(max(1, int(limit))).all()
             )
@@ -531,8 +531,8 @@ class LifecycleReconciler:
                     count += 1
 
             for row in reversed(transfers):
-                episode_pairs = _parse_season_episodes(row.SEASON_EPISODE)
-                occurred = _parse_history_time(row.DATE)
+                episode_pairs = _parse_season_episodes(row.SEASON_NUMBER)
+                occurred = _parse_history_time(row.LAST_AT)
                 failed = str(row.DEST_STATE or "") in {"missing", "deleted"}
                 identity_id = _canonical_identity(row, identity_by_external, identity_by_title, self._resolver)
                 if not identity_id:
@@ -543,7 +543,7 @@ class LifecycleReconciler:
                         stage=LifecycleStage.TRANSFERRED,
                         status=LifecycleStatus.FAILED if failed else LifecycleStatus.SUCCEEDED,
                         event_type="reconcile.transfer.failed" if failed else "reconcile.transfer.completed",
-                        media_type=_row_media_type(row.TYPE),
+                        media_type=_row_media_type(row.MEDIA_TYPE),
                         season=season,
                         episode=episode,
                         run_id=f"transfer-history:{row.ID}",
@@ -567,7 +567,7 @@ class LifecycleReconciler:
                         count += 1
                 if failed:
                     continue
-                target = Path(str(row.DEST_PATH or row.DEST or ""))
+                target = Path(str(row.DEST_PATH or row.DEST_PATH or ""))
                 if target.is_file():
                     target = target.parent
                 nfo_time = _find_nfo_time(target)
@@ -579,7 +579,7 @@ class LifecycleReconciler:
                             stage=LifecycleStage.SCRAPED,
                             status=LifecycleStatus.SUCCEEDED,
                             event_type="reconcile.scrape.completed",
-                            media_type=_row_media_type(row.TYPE),
+                            media_type=_row_media_type(row.MEDIA_TYPE),
                             season=season,
                             episode=episode,
                             run_id=f"transfer-history:{row.ID}",
@@ -613,7 +613,7 @@ class LifecycleReconciler:
                             stage=LifecycleStage.IN_LIBRARY,
                             status=LifecycleStatus.SUCCEEDED,
                             event_type="reconcile.library.present",
-                            media_type=_row_media_type(row.TYPE),
+                            media_type=_row_media_type(row.MEDIA_TYPE),
                             season=season,
                             episode=episode,
                             run_id=f"transfer-history:{row.ID}",
@@ -643,7 +643,7 @@ class LifecycleReconciler:
                 identity_id = _canonical_identity(row, identity_by_external, identity_by_title, self._resolver)
                 if not identity_id:
                     continue
-                target = Path(str(row.DEST_PATH or row.DEST or ""))
+                target = Path(str(row.DEST_PATH or row.DEST_PATH or ""))
                 if target.is_file():
                     target = target.parent
                 if not target.is_dir():
@@ -668,7 +668,7 @@ class LifecycleReconciler:
                         stage=LifecycleStage.IN_LIBRARY,
                         status=LifecycleStatus.SUCCEEDED,
                         event_type="reconcile.library.scanned",
-                        media_type=_row_media_type(row.TYPE),
+                        media_type=_row_media_type(row.MEDIA_TYPE),
                         season=season,
                         episode=episode,
                         run_id=f"library-scan:{row.ID}",
