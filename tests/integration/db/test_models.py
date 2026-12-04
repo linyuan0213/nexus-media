@@ -108,9 +108,9 @@ class TestDatabaseModels:
 
     def test_transfer_history_crud(self, db_session):
         """TRANSFERHISTORY 增删改查"""
-        from app.db.models import TRANSFERHISTORY
+        from app.db.models import TRANSFERLEDGER
 
-        record = TRANSFERHISTORY(
+        record = TRANSFERLEDGER(
             MODE="link",
             TYPE="TV",
             CATEGORY="",
@@ -130,6 +130,6 @@ class TestDatabaseModels:
         db_session.add(record)
         db_session.commit()
 
-        result = db_session.query(TRANSFERHISTORY).filter_by(SOURCE="/src/test.mkv").first()
+        result = db_session.query(TRANSFERLEDGER).filter_by(SOURCE="/src/test.mkv").first()
         assert result is not None
         assert result.MODE == "link"
