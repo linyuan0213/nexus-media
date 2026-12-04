@@ -283,4 +283,3 @@ __all__ = [
 ]
 
 # 兼容旧测试/插件导入
-TRANSFERHISTORY = TRANSFERLEDGER

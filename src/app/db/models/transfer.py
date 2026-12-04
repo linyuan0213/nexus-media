@@ -123,7 +123,3 @@ class TRANSFERUNKNOWN(Base):
     DEST: Mapped[str] = mapped_column(String(255))
     MODE: Mapped[str] = mapped_column(String(255))
     STATE: Mapped[str] = mapped_column(String(10), index=True)
-
-
-# 兼容旧测试/插件导入；新代码统一使用 TRANSFERLEDGER。
-TRANSFERHISTORY = TRANSFERLEDGER
