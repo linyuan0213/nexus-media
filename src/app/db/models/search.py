@@ -35,9 +35,13 @@ class SEARCHRESULTINFO(Base):
     TYPE: Mapped[str] = mapped_column(String(255))
     TITLE: Mapped[str] = mapped_column(String(255))
     YEAR: Mapped[str] = mapped_column(String(255))
+    # 旧显示列；业务查询统一使用数值列
     SEASON: Mapped[str] = mapped_column(String(255))
     EPISODE: Mapped[str] = mapped_column(String(255))
     ES_STRING: Mapped[str] = mapped_column(String(255))
+    SEASON_NUMBER: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    EPISODE_NUMBER: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    EPISODE_END: Mapped[int | None] = mapped_column(Integer, nullable=True)
     VOTE: Mapped[str] = mapped_column(String(255))
     IMAGE: Mapped[str] = mapped_column(String(255))
     POSTER: Mapped[str] = mapped_column(String(255))

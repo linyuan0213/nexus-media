@@ -138,6 +138,7 @@ def resolve_policy(
         return explicit
     if explicit:
         return get_preset(explicit)
-    if anchor_provider and anchor_provider in ANCHOR_POLICY:
-        return get_preset(ANCHOR_POLICY[anchor_provider])
+    if anchor_provider and anchor_provider not in {"content_id", "local", "preview"}:
+        # 插件 provider 没有公共字段优先级时，跟随来源就是只使用该来源。
+        return get_preset(ANCHOR_POLICY.get(anchor_provider, f"provider_only:{anchor_provider}"))
     return get_preset(system_default)

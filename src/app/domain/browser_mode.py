@@ -13,8 +13,10 @@ class BrowserModeConfig:
     server_url: str = ""
     session_key: str = "default"
     site_key: str = "default"
-    fingerprint_profile: str = "stealth"
+    fingerprint_profile: str = "native"
     fp_profile_id: str | None = None
+    # 有效身份来源：native / js_simulated（跨平台模拟）
+    fp_identity_mode: str = "native"
     user_agent: str | None = None
     proxy_url: str | None = None
     navigate_timeout: int = 90

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from app.db.models.download import DOWNLOADHISTORY
 from app.db.models.subscribe import SubscribeMovies, SubscribeTvs
-from app.db.models.transfer import TRANSFERHISTORY
+from app.db.models.transfer import TRANSFERLEDGER
 from app.db.repositories.base_repository import BaseRepository
 
 
@@ -20,7 +20,7 @@ class LegacyMediaRow:
 
 
 class LegacyMediaRefRepository(BaseRepository):
-    """读取订阅、下载历史、转移历史中的旧 TMDBID/DB:/BG: 数据."""
+    """读取订阅、下载历史、转移账本中的旧 TMDBID/DB:/BG: 数据."""
 
     def list_rows(self, *, limit: int | None = None) -> list[LegacyMediaRow]:
         rows: list[LegacyMediaRow] = []
@@ -60,13 +60,13 @@ class LegacyMediaRefRepository(BaseRepository):
     def _transfer_rows(self, db) -> list[LegacyMediaRow]:
         return [
             LegacyMediaRow(
-                source="transfer_history",
+                source="transfer_ledger",
                 title=row.TITLE or "",
                 year=row.YEAR or None,
-                media_type=_normalize_type(row.TYPE),
+                media_type=_normalize_type(row.MEDIA_TYPE),
                 raw_id=str(row.TMDBID or ""),
             )
-            for row in db.query(TRANSFERHISTORY).all()
+            for row in db.query(TRANSFERLEDGER).filter(TRANSFERLEDGER.ORIGIN == "transfer").all()
         ]
 
 

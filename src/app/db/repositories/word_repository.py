@@ -153,7 +153,19 @@ class WordRepository(BaseRepository):
 
     # ==================== Custom Word Groups ====================
 
-    def insert_custom_word_groups(self, title, year, gtype, tmdbid, season_count, note=None):
+    def insert_custom_word_groups(
+        self,
+        title,
+        year,
+        gtype,
+        tmdbid,
+        season_count,
+        note=None,
+        identity_id=None,
+        anchor_provider=None,
+        anchor_external_id=None,
+        content_profile=None,
+    ):
         """
         增加自定义识别词组
 
@@ -175,6 +187,10 @@ class WordRepository(BaseRepository):
                     TMDBID=int(tmdbid or 0),
                     SEASON_COUNT=int(season_count or 0),
                     NOTE=note,
+                    IDENTITY_ID=identity_id,
+                    ANCHOR_PROVIDER=anchor_provider,
+                    ANCHOR_EXTERNAL_ID=anchor_external_id,
+                    CONTENT_PROFILE=content_profile,
                 )
             )
             db.commit()
@@ -213,14 +229,14 @@ class WordRepository(BaseRepository):
             if tmdbid and gtype:
                 return (
                     db.query(CUSTOMWORDGROUPS)
-                    .filter(CUSTOMWORDGROUPS.TMDBID == int(tmdbid), CUSTOMWORDGROUPS.TYPE == int(gtype))
+                    .filter(CUSTOMWORDGROUPS.TMDBID == int(str(tmdbid)), CUSTOMWORDGROUPS.TYPE == int(gtype))
                     .all()
                 )
             if tmdbid:
-                return db.query(CUSTOMWORDGROUPS).filter(CUSTOMWORDGROUPS.TMDBID == int(tmdbid)).all()
+                return db.query(CUSTOMWORDGROUPS).filter(CUSTOMWORDGROUPS.TMDBID == int(str(tmdbid))).all()
             return db.query(CUSTOMWORDGROUPS).all()
 
-    def is_custom_word_group_existed(self, tmdbid=None, gtype=None):
+    def is_custom_word_group_existed(self, tmdbid=None, gtype=None, identity_id=None):
         """
         查询自定义识别词组是否存在
 
@@ -231,12 +247,13 @@ class WordRepository(BaseRepository):
         Returns:
             是否存在
         """
-        if not gtype or not tmdbid:
+        if not gtype or (not tmdbid and not identity_id):
             return False
         with self.session() as db:
-            count = (
-                db.query(CUSTOMWORDGROUPS)
-                .filter(CUSTOMWORDGROUPS.TMDBID == int(tmdbid), CUSTOMWORDGROUPS.TYPE == int(gtype))
-                .count()
-            )
+            query = db.query(CUSTOMWORDGROUPS).filter(CUSTOMWORDGROUPS.TYPE == int(gtype))
+            if identity_id:
+                query = query.filter(CUSTOMWORDGROUPS.IDENTITY_ID == str(identity_id))
+            else:
+                query = query.filter(CUSTOMWORDGROUPS.TMDBID == int(str(tmdbid)))
+            count = query.count()
             return count > 0

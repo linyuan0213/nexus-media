@@ -190,6 +190,10 @@ class CustomWordGroupEntity:
     tmdbid: int
     season_count: int
     note: str | None
+    identity_id: str | None = None
+    anchor_provider: str | None = None
+    anchor_external_id: str | None = None
+    content_profile: str | None = None
 
     @property
     def group_type(self) -> WordGroupType:
@@ -232,6 +236,10 @@ class CustomWordGroupEntity:
             tmdbid=getattr(orm_model, "TMDBID", 0),
             season_count=getattr(orm_model, "SEASON_COUNT", 0),
             note=getattr(orm_model, "NOTE", None),
+            identity_id=getattr(orm_model, "IDENTITY_ID", None),
+            anchor_provider=getattr(orm_model, "ANCHOR_PROVIDER", None),
+            anchor_external_id=getattr(orm_model, "ANCHOR_EXTERNAL_ID", None),
+            content_profile=getattr(orm_model, "CONTENT_PROFILE", None),
         )
 
     def __getattr__(self, name: str):
@@ -247,6 +255,10 @@ class CustomWordGroupEntity:
             "year": self.year,
             "type": self.type,
             "tmdbid": self.tmdbid,
+            "identity_id": self.identity_id,
+            "anchor_provider": self.anchor_provider,
+            "anchor_external_id": self.anchor_external_id,
+            "content_profile": self.content_profile,
             "season_count": self.season_count,
             "note": self.note,
         }

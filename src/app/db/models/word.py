@@ -37,3 +37,7 @@ class CUSTOMWORDGROUPS(Base):
     TMDBID: Mapped[int] = mapped_column(Integer)
     SEASON_COUNT: Mapped[int] = mapped_column(Integer)
     NOTE: Mapped[str] = mapped_column(Text)
+    IDENTITY_ID: Mapped[str | None] = mapped_column(String(26), nullable=True, index=True)
+    ANCHOR_PROVIDER: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    ANCHOR_EXTERNAL_ID: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    CONTENT_PROFILE: Mapped[str | None] = mapped_column(String(32), nullable=True)

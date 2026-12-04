@@ -4,7 +4,6 @@ Handles download history, settings and indexer statistics related database opera
 """
 
 import os.path
-import re
 import time
 from datetime import datetime, timedelta
 from typing import Any
@@ -13,10 +12,68 @@ from sqlalchemy import Integer, and_, case, cast, func, or_, tuple_
 
 from app.db.models import DOWNLOADHISTORY, DOWNLOADSETTING, INDEXERSTATISTICS
 from app.db.repositories.base_repository import BaseRepository
-from app.db.repositories.episode_progress import contiguous_episodes
+from app.db.repositories.episode_progress import contiguous_episode_numbers
 from app.db.repositories.identity_resolver import IdentityResolver
 from app.domain.episode_utils import infer_episode_key
 from app.domain.media_ref import is_tmdb_media
+from app.domain.season import (
+    episode_number,
+    episode_range,
+    parse_season_episode,
+    season_episode_label,
+    season_key,
+    season_number,
+)
+
+
+def _media_season_numbers(media_info: Any, se_text: object) -> tuple[int | None, int | None, int | None]:
+    """从已格式化的季集文本/媒体数值字段推导 (季, 集, 结束集)."""
+    season_no, episode_no, episode_end = parse_season_episode(se_text)
+    if season_no is None:
+        season_no = season_number(getattr(media_info, "begin_season", None))
+    if episode_no is None:
+        episode_no = episode_number(getattr(media_info, "begin_episode", None))
+    if episode_end is None:
+        episode_end = episode_number(getattr(media_info, "end_episode", None))
+    if episode_end is None and episode_no is not None:
+        episode_end = episode_no
+    return season_no, episode_no, episode_end
+
+
+def _apply_episode_scope(query, value: object):
+    """按季集文本追加数值过滤；数值列为空的旧数据回落显示列匹配."""
+    season_no, episode_no, episode_end = parse_season_episode(value)
+    text = str(value or "").strip()
+    if season_no is None and episode_no is None:
+        return query.filter(DOWNLOADHISTORY.SE == text) if text else query
+    numeric = [DOWNLOADHISTORY.SEASON_NUMBER == season_no]
+    if episode_no is not None:
+        numeric.append(DOWNLOADHISTORY.EPISODE_NUMBER == episode_no)
+    if episode_end is not None:
+        numeric.append(DOWNLOADHISTORY.EPISODE_END == episode_end)
+    legacy = and_(
+        DOWNLOADHISTORY.SEASON_NUMBER.is_(None),
+        DOWNLOADHISTORY.SE == (season_episode_label(season_no, episode_no, episode_end) or text),
+    )
+    return query.filter(or_(and_(*numeric), legacy))
+
+
+def _apply_season_scope(query, value: object):
+    """按季号追加数值过滤；数值列为空的旧数据回落显示列前缀."""
+    season_no = season_number(value)
+    if season_no is None:
+        text = str(value or "").strip()
+        return query.filter(DOWNLOADHISTORY.SE.like(f"{text}%")) if text else query
+    legacy_prefix = season_key(season_no)
+    return query.filter(
+        or_(
+            DOWNLOADHISTORY.SEASON_NUMBER == season_no,
+            and_(
+                DOWNLOADHISTORY.SEASON_NUMBER.is_(None),
+                DOWNLOADHISTORY.SE.like(f"{legacy_prefix}%"),
+            ),
+        )
+    )
 
 
 class DownloadRepository(BaseRepository):
@@ -55,7 +112,7 @@ class DownloadRepository(BaseRepository):
             )
 
             if season_episode:
-                query = query.filter(DOWNLOADHISTORY.SE == season_episode)
+                query = _apply_episode_scope(query, season_episode)
 
             return query.first() is not None
 
@@ -74,7 +131,7 @@ class DownloadRepository(BaseRepository):
             )
 
             if season_episode:
-                query = query.filter(DOWNLOADHISTORY.SE == season_episode)
+                query = _apply_episode_scope(query, season_episode)
             return query.first() is not None
 
     def is_completed_download_history_by_identity(
@@ -98,7 +155,7 @@ class DownloadRepository(BaseRepository):
                     DOWNLOADHISTORY.ANCHOR_EXTERNAL_ID == str(anchor_external_id),
                 )
             if season_episode:
-                query = query.filter(DOWNLOADHISTORY.SE == season_episode)
+                query = _apply_episode_scope(query, season_episode)
             return query.first() is not None
 
     def is_completed_download_history_by_series(self, series_key: str | None, season_episode: str | None) -> bool:
@@ -111,7 +168,7 @@ class DownloadRepository(BaseRepository):
                 DOWNLOADHISTORY.STATE == "completed",
             )
             if season_episode:
-                query = query.filter(DOWNLOADHISTORY.SE == season_episode)
+                query = _apply_episode_scope(query, season_episode)
             return query.first() is not None
 
     def get_contiguous_completed_episode_by_tmdb(
@@ -125,7 +182,12 @@ class DownloadRepository(BaseRepository):
             return 0
         with self.session() as db:
             rows = (
-                db.query(DOWNLOADHISTORY.SE)
+                db.query(
+                    DOWNLOADHISTORY.SEASON_NUMBER,
+                    DOWNLOADHISTORY.EPISODE_NUMBER,
+                    DOWNLOADHISTORY.EPISODE_END,
+                    DOWNLOADHISTORY.SE,
+                )
                 .filter(
                     DOWNLOADHISTORY.TMDBID != "",
                     DOWNLOADHISTORY.STATE == "completed",
@@ -133,7 +195,12 @@ class DownloadRepository(BaseRepository):
                 )
                 .all()
             )
-        return contiguous_episodes((se for (se,) in rows), int(season or 1), start=int(start or 1))
+        numeric_rows = []
+        for row_season, episode_no, episode_end, display in rows:
+            if row_season is None and episode_no is None and display:
+                row_season, episode_no, episode_end = parse_season_episode(display)
+            numeric_rows.append((row_season, episode_no, episode_end))
+        return contiguous_episode_numbers(numeric_rows, int(season or 1), start=int(start or 1))
 
     def get_contiguous_completed_episode_by_ref(
         self,
@@ -148,7 +215,12 @@ class DownloadRepository(BaseRepository):
         if not identity_id and not (anchor_provider and anchor_external_id):
             return 0
         with self.session() as db:
-            query = db.query(DOWNLOADHISTORY.SE).filter(DOWNLOADHISTORY.STATE == "completed")
+            query = db.query(
+                DOWNLOADHISTORY.SEASON_NUMBER,
+                DOWNLOADHISTORY.EPISODE_NUMBER,
+                DOWNLOADHISTORY.EPISODE_END,
+                DOWNLOADHISTORY.SE,
+            ).filter(DOWNLOADHISTORY.STATE == "completed")
             if identity_id:
                 query = query.filter(DOWNLOADHISTORY.IDENTITY_ID == str(identity_id))
             else:
@@ -157,7 +229,12 @@ class DownloadRepository(BaseRepository):
                     DOWNLOADHISTORY.ANCHOR_EXTERNAL_ID == str(anchor_external_id),
                 )
             rows = query.all()
-        return contiguous_episodes((se for (se,) in rows), int(season or 1), start=int(start or 1))
+        numeric_rows = []
+        for row_season, episode_no, episode_end, display in rows:
+            if row_season is None and episode_no is None and display:
+                row_season, episode_no, episode_end = parse_season_episode(display)
+            numeric_rows.append((row_season, episode_no, episode_end))
+        return contiguous_episode_numbers(numeric_rows, int(season or 1), start=int(start or 1))
 
     def delete_download_history_by_tmdb(self, tmdb_id: int | str | None, season_prefix: str | None = None) -> int:
         """
@@ -174,7 +251,7 @@ class DownloadRepository(BaseRepository):
             )
 
             if season_prefix:
-                query = query.filter(DOWNLOADHISTORY.SE.like(f"{season_prefix}%"))
+                query = _apply_season_scope(query, season_prefix)
 
             count = query.count()
             query.delete(synchronize_session="fetch")
@@ -205,7 +282,7 @@ class DownloadRepository(BaseRepository):
                     DOWNLOADHISTORY.ANCHOR_EXTERNAL_ID == anchor_external_id,
                 )
             if season_prefix:
-                query = query.filter(DOWNLOADHISTORY.SE.like(f"{season_prefix}%"))
+                query = _apply_season_scope(query, season_prefix)
             count = query.count()
             query.delete(synchronize_session="fetch")
             db.commit()
@@ -264,6 +341,10 @@ class DownloadRepository(BaseRepository):
             enclosure = enclosure[:4000]
         media_info.enclosure = enclosure
         series_key = getattr(media_info, "series_key", None)
+        update_se = media_info.get_season_episode_string() or ""
+        insert_se = infer_episode_key(update_se, media_info.org_string or media_info.title or "")
+        update_numbers = _media_season_numbers(media_info, update_se)
+        insert_numbers = _media_season_numbers(media_info, insert_se)
 
         with self.session() as db:
             if self.is_exists_download_history(enclosure=enclosure, downloader=downloader, download_id=download_id):
@@ -286,7 +367,10 @@ class DownloadRepository(BaseRepository):
                         "DOWNLOADER": downloader,
                         "DOWNLOAD_ID": download_id,
                         "SAVE_PATH": save_dir,
-                        "SE": media_info.get_season_episode_string() or "",
+                        "SE": update_se,
+                        "SEASON_NUMBER": update_numbers[0],
+                        "EPISODE_NUMBER": update_numbers[1],
+                        "EPISODE_END": update_numbers[2],
                         "STATE": state,
                         "DATE": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time())),
                         "IDENTITY_ID": self._identity_for_media(media_info),
@@ -316,10 +400,10 @@ class DownloadRepository(BaseRepository):
                         DOWNLOADER=downloader,
                         DOWNLOAD_ID=download_id,
                         SAVE_PATH=save_dir,
-                        SE=infer_episode_key(
-                            media_info.get_season_episode_string() or "",
-                            media_info.org_string or media_info.title or "",
-                        ),
+                        SE=insert_se,
+                        SEASON_NUMBER=insert_numbers[0],
+                        EPISODE_NUMBER=insert_numbers[1],
+                        EPISODE_END=insert_numbers[2],
                         STATE=state,
                         IDENTITY_ID=self._identity_for_media(media_info),
                         SERIES_KEY=series_key,
@@ -542,7 +626,9 @@ class DownloadRepository(BaseRepository):
             row = db.query(DOWNLOADHISTORY).filter(DOWNLOADHISTORY.DOWNLOAD_ID == str(download_id)).first()
             if row is None:
                 return False
-            row.SE = media_info.get_season_episode_string() or row.SE
+            se_text = media_info.get_season_episode_string() or row.SE
+            row.SE = se_text
+            row.SEASON_NUMBER, row.EPISODE_NUMBER, row.EPISODE_END = _media_season_numbers(media_info, se_text)
             row.TYPE = media_info.type.value if media_info.type else row.TYPE
             db.commit()
             return True
@@ -579,6 +665,7 @@ class DownloadRepository(BaseRepository):
                     media_info.get_season_episode_string() or "",
                     media_info.org_string or media_info.title or "",
                 )
+                row.SEASON_NUMBER, row.EPISODE_NUMBER, row.EPISODE_END = _media_season_numbers(media_info, row.SE)
                 row.IDENTITY_ID = self._identity_for_media(media_info)
                 row.ANCHOR_PROVIDER = getattr(media_info, "anchor_provider", None)
                 row.ANCHOR_EXTERNAL_ID = getattr(media_info, "anchor_external_id", None)
@@ -624,7 +711,12 @@ class DownloadRepository(BaseRepository):
             return False
         with self.readonly() as db:
             rows = (
-                db.query(DOWNLOADHISTORY.SE)
+                db.query(
+                    DOWNLOADHISTORY.SEASON_NUMBER,
+                    DOWNLOADHISTORY.EPISODE_NUMBER,
+                    DOWNLOADHISTORY.EPISODE_END,
+                    DOWNLOADHISTORY.SE,
+                )
                 .filter(
                     DOWNLOADHISTORY.STATE.in_(states),
                     or_(*conditions),
@@ -636,28 +728,30 @@ class DownloadRepository(BaseRepository):
         target = str(season_episode or "").strip()
         if not target:
             return True
-
-        def pairs(value: str) -> tuple[set[tuple[int, int]], set[int]]:
-            result: set[tuple[int, int]] = set()
-            seasons: set[int] = set()
-            for match in re.finditer(r"S(\d+)(?:\s*E(\d+)(?:\s*[-~]\s*E?(\d+))?)?", value, re.IGNORECASE):
-                season = int(match.group(1))
-                seasons.add(season)
-                if match.group(2):
-                    start = int(match.group(2))
-                    end = int(match.group(3) or start)
-                    result.update((season, episode) for episode in range(start, min(end, start + 200) + 1))
-            return result, seasons
-
-        target_pairs, target_seasons = pairs(target)
-        for (active_se,) in rows:
-            active_text = str(active_se or "").strip()
-            if not active_text:
+        target_season = season_number(target)
+        target_start, target_end = episode_range(target)
+        target_episodes = (
+            set(range(target_start, (target_end or target_start) + 1)) if target_start is not None else set()
+        )
+        if target_season is None and not target_episodes:
+            return any(str(display or "").strip() == target for _, _, _, display in rows)
+        for row_season, episode_no, episode_end, display in rows:
+            if row_season is None and episode_no is None:
+                if not str(display or "").strip():
+                    return True
+                row_season, episode_no, episode_end = parse_season_episode(display)
+            if target_season is not None and row_season is not None and row_season != target_season:
+                continue
+            if not target_episodes:
+                # 目标只到季（季包）：同季已有任意下载即视为重复
                 return True
-            active_pairs, active_seasons = pairs(active_text)
-            if active_pairs and target_pairs and active_pairs & target_pairs:
+            if episode_no is None:
+                # 在途下载是季包，保守视为覆盖目标集
                 return True
-            if target_seasons and active_seasons & target_seasons and (not target_pairs or not active_pairs):
+            if target_start is None:
+                continue
+            active_end = episode_end or episode_no
+            if any(target_start <= episode <= active_end for episode in range(episode_no, active_end + 1)):
                 return True
         return False
 

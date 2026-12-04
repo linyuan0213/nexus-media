@@ -101,7 +101,7 @@ class ISubscribeTvRepository(Protocol):
         self,
         title: str,
         year: str | None = None,
-        season: str | None = None,
+        season: int | str | None = None,
         tmdbid: str | None = None,
         user_id: int | None = None,
         content_profile: str | None = None,
@@ -109,7 +109,7 @@ class ISubscribeTvRepository(Protocol):
         """获取订阅剧集ID"""
         ...
 
-    def is_exists(self, title: str, year: str, season: str | None = None) -> bool:
+    def is_exists(self, title: str, year: str, season_number: int | None = None) -> bool:
         """判断订阅剧集是否存在"""
         ...
 
@@ -132,7 +132,7 @@ class ISubscribeTvRepository(Protocol):
         ...
 
     def update_state(
-        self, title: str | None, year: str | None, season: str | None, rssid: int | None, state: str
+        self, title: str | None, year: str | None, season: int | str | None, rssid: int | None, state: str
     ) -> None:
         """更新状态"""
         ...
@@ -145,7 +145,7 @@ class ISubscribeTvRepository(Protocol):
         self,
         title: str | None,
         year: str | None,
-        season: str | None,
+        season: int | str | None,
         rssid: int | None,
         lack_episodes: list[int] | None,
     ) -> None:
@@ -189,7 +189,11 @@ class ISubscribeTvRepository(Protocol):
         ...
 
     def delete(
-        self, title: str | None = None, season: str | None = None, rssid: int | None = None, tmdbid: str | None = None
+        self,
+        title: str | None = None,
+        season: int | str | None = None,
+        rssid: int | None = None,
+        tmdbid: str | None = None,
     ) -> int:
         """删除订阅剧集"""
         ...
@@ -230,7 +234,7 @@ class ISubscribeHistoryRepository(Protocol):
         """判断是否存在"""
         ...
 
-    def check_exists(self, type_str: str, name: str, year: str, season: str) -> bool:
+    def check_exists(self, type_str: str, name: str, year: str, season: int | str | None) -> bool:
         """检查是否存在"""
         ...
 
@@ -243,7 +247,7 @@ class ISubscribeHistoryRepository(Protocol):
         tmdbid: str,
         image: str,
         desc: str,
-        season: str | None = None,
+        season: int | str | None = None,
         total: int | None = None,
         start: int | None = None,
     ) -> None:

@@ -3,25 +3,103 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import Integer, cast, func
 
 import log
 from app.db.models.download import DOWNLOADHISTORY
 from app.db.models.lifecycle import MediaLifecycle, MediaLifecycleEvent
 from app.db.models.media_identity import MediaIdentity
-from app.db.models.subscribe import SubscribeHistory, SubscribeMovies, SubscribeTvEpisodes, SubscribeTvs
-from app.db.models.transfer import TRANSFERHISTORY
+from app.db.models.subscribe import (
+    SubscribeHistory,
+    SubscribeMovies,
+    SubscribeTvEpisodeItem,
+    SubscribeTvEpisodes,
+    SubscribeTvs,
+)
+from app.db.models.transfer import TRANSFERLEDGER
 from app.db.repositories.base_repository import BaseRepository
 from app.db.repositories.data_scope import apply_owner_scope
 from app.domain.lifecycle import LifecycleStage, LifecycleStatus, stage_rank
+from app.domain.season import season_label, season_number
 from app.utils.json_utils import JsonUtils
 
 
 class LifecycleRepository(BaseRepository):
     """生命周期当前状态与事件时间线仓储."""
+
+    def get_in_library_statistics(self, days: int = 90) -> dict[str, dict[str, int]]:
+        """按生命周期记录首次创建日统计，避免补扫/重扫把旧媒体算成今天新增."""
+        begin = (datetime.now() - timedelta(days=max(0, days))).strftime("%Y-%m-%d %H:%M:%S")
+        with self.readonly() as db:
+            rows = (
+                db.query(
+                    func.substr(MediaLifecycle.CREATED_AT, 1, 10).label("date_str"),
+                    MediaLifecycle.MEDIA_TYPE,
+                    MediaLifecycle.IDENTITY_ID,
+                    MediaLifecycle.EPISODE,
+                    func.count("*").label("count"),
+                )
+                .filter(
+                    MediaLifecycle.STAGE == LifecycleStage.IN_LIBRARY.value,
+                    MediaLifecycle.STATUS == LifecycleStatus.SUCCEEDED.value,
+                    MediaLifecycle.CREATED_AT > begin,
+                )
+                .group_by(
+                    func.substr(MediaLifecycle.CREATED_AT, 1, 10),
+                    MediaLifecycle.MEDIA_TYPE,
+                    MediaLifecycle.IDENTITY_ID,
+                    MediaLifecycle.EPISODE,
+                )
+                .all()
+            )
+        result: dict[str, dict[str, int]] = {}
+        for date_str, media_type, _identity_id, episode, count in rows:
+            if not date_str:
+                continue
+            entry = result.setdefault(str(date_str), {"movie": 0, "tv": 0, "anime": 0})
+            type_value = str(media_type or "").lower()
+            if type_value in {"series", "tv"}:
+                if episode and int(episode) > 0:
+                    entry["tv"] += int(count or 0)
+            elif type_value == "anime":
+                if episode and int(episode) > 0:
+                    entry["anime"] += int(count or 0)
+            else:
+                entry["movie"] += 1
+        return result
+
+    def get_in_library_series_statistics(self, days: int = 30, media_type: str | None = None) -> list[tuple[str, int]]:
+        """按生命周期记录首次创建日统计首次入库剧数（按身份去重）."""
+        type_value = str(media_type or "tv").lower()
+        types = {type_value}
+        if type_value == "tv":
+            types.add("series")
+        with self.readonly() as db:
+            first_seen = (
+                db.query(
+                    MediaLifecycle.IDENTITY_ID.label("identity_id"),
+                    func.min(func.substr(MediaLifecycle.CREATED_AT, 1, 10)).label("date_str"),
+                )
+                .filter(
+                    MediaLifecycle.STAGE == LifecycleStage.IN_LIBRARY.value,
+                    MediaLifecycle.STATUS == LifecycleStatus.SUCCEEDED.value,
+                    MediaLifecycle.MEDIA_TYPE.in_(sorted(types)),
+                    MediaLifecycle.EPISODE > 0,
+                    MediaLifecycle.IDENTITY_ID.isnot(None),
+                    MediaLifecycle.IDENTITY_ID != "",
+                )
+                .group_by(MediaLifecycle.IDENTITY_ID)
+                .subquery()
+            )
+            query = db.query(first_seen.c.date_str, func.count())
+            if days > 0:
+                begin = (datetime.now() - timedelta(days=max(0, days))).strftime("%Y-%m-%d")
+                query = query.filter(first_seen.c.date_str > begin)
+            rows = query.group_by(first_seen.c.date_str).order_by(first_seen.c.date_str).all()
+            return [(str(date_str), int(count)) for date_str, count in rows]
 
     def record_event(
         self, event: MediaLifecycleEvent, snapshot: dict[str, Any], *, update_snapshot: bool = True
@@ -333,6 +411,8 @@ class LifecycleRepository(BaseRepository):
             )
             existing = {str(item.get("IDENTITY_ID") or "") for item in grouped}
             synthetic = _active_subscription_items(db, user, existing)
+        if media_type:
+            synthetic = [item for item in synthetic if str(item.get("MEDIA_TYPE") or "") == media_type]
         if keyword:
             key = keyword.strip().lower()
             synthetic = [item for item in synthetic if key in str(item.get("TITLE") or "").lower()]
@@ -408,13 +488,15 @@ class LifecycleRepository(BaseRepository):
             return None
         with self.readonly() as db:
             transfer = (
-                db.query(TRANSFERHISTORY.IDENTITY_ID)
+                db.query(TRANSFERLEDGER.IDENTITY_ID)
                 .filter(
-                    TRANSFERHISTORY.ANCHOR_PROVIDER == provider,
-                    TRANSFERHISTORY.ANCHOR_EXTERNAL_ID == external_id,
-                    TRANSFERHISTORY.IDENTITY_ID.isnot(None),
+                    TRANSFERLEDGER.ORIGIN == "transfer",
+                    TRANSFERLEDGER.PURGED_AT.is_(None),
+                    TRANSFERLEDGER.ANCHOR_PROVIDER == provider,
+                    TRANSFERLEDGER.ANCHOR_EXTERNAL_ID == external_id,
+                    TRANSFERLEDGER.IDENTITY_ID.isnot(None),
                 )
-                .order_by(TRANSFERHISTORY.ID.desc())
+                .order_by(TRANSFERLEDGER.ID.desc())
                 .first()
             )
             if transfer and transfer[0]:
@@ -489,17 +571,19 @@ class LifecycleRepository(BaseRepository):
             query = db.query(SubscribeTvs).filter(SubscribeTvs.IDENTITY_ID == identity_id)
             if user is not None:
                 query = apply_owner_scope(query, SubscribeTvs, user, include_shared=False)
-            rows = query.order_by(SubscribeTvs.SEASON.asc()).all()
+            rows = query.order_by(SubscribeTvs.SEASON_NUMBER.asc(), SubscribeTvs.SEASON.asc()).all()
             episode_rows = (
-                db.query(SubscribeTvEpisodes.RSSID, SubscribeTvEpisodes.EPISODES)
+                db.query(SubscribeTvEpisodes.RSSID, SubscribeTvEpisodeItem.EPISODE)
+                .join(
+                    SubscribeTvEpisodeItem,
+                    cast(SubscribeTvEpisodeItem.RSSID, Integer) == cast(SubscribeTvEpisodes.RSSID, Integer),
+                )
                 .filter(SubscribeTvEpisodes.IDENTITY_ID == identity_id)
                 .all()
             )
             missing_by_rss: dict[str, list[int]] = {}
-            for rssid, value in episode_rows:
-                missing_by_rss[str(rssid)] = [
-                    int(part) for part in str(value or "").split(",") if part.strip().isdigit()
-                ]
+            for rssid, episode in episode_rows:
+                missing_by_rss.setdefault(str(rssid), []).append(int(episode))
             result = []
             for row in rows:
                 total = int(row.TOTAL or row.TOTAL_EP or 0)
@@ -509,7 +593,8 @@ class LifecycleRepository(BaseRepository):
                     lack = max(0, total - current + 1)
                 result.append(
                     {
-                        "season": row.SEASON,
+                        "season": season_label(row.SEASON_NUMBER or row.SEASON),
+                        "season_number": season_number(row.SEASON_NUMBER or row.SEASON),
                         "total_ep": total,
                         "current_ep": int(row.CURRENT_EP or 0),
                         "completed_ep": max(0, total - lack),
@@ -558,6 +643,22 @@ def _active_subscription_items(db, user, existing: set[str]) -> list[dict[str, A
     result: list[dict[str, Any]] = []
     now = datetime.now()
     specs = ((SubscribeTvs, "tv"), (SubscribeMovies, "movie"))
+    identity_ids: list[str] = []
+    for model, _default_type in specs:
+        identity_ids.extend(
+            str(row[0])
+            for row in db.query(model.IDENTITY_ID)
+            .filter(model.IDENTITY_ID.isnot(None), model.STATE.in_(["D", "S", "R"]))
+            .all()
+        )
+    identity_meta = {
+        str(identity_id): (str(media_kind or ""), str(media_type or ""))
+        for identity_id, media_kind, media_type in db.query(
+            MediaIdentity.IDENTITY_ID, MediaIdentity.MEDIA_KIND, MediaIdentity.MEDIA_TYPE
+        )
+        .filter(MediaIdentity.IDENTITY_ID.in_(list(dict.fromkeys(identity_ids))))
+        .all()
+    }
     for model, default_type in specs:
         query = db.query(model).filter(
             model.STATE.in_(["D", "S", "R"]),
@@ -576,7 +677,13 @@ def _active_subscription_items(db, user, existing: set[str]) -> list[dict[str, A
                 lack = max(0, total - current + 1)
             completed = max(0, total - lack) if total else 0
             profile = str(getattr(row, "CONTENT_PROFILE", "") or "default")
-            media_type = "anime" if profile == "anime" else default_type
+            media_kind, identity_type = identity_meta.get(identity_id, ("", ""))
+            if media_kind == "episodic":
+                media_type = (
+                    identity_type if identity_type in {"anime", "tv"} else ("anime" if profile == "anime" else "tv")
+                )
+            else:
+                media_type = "anime" if profile == "anime" else default_type
             season_match = re.search(r"\d+", str(getattr(row, "SEASON", "") or ""))
             season = int(season_match.group()) if season_match else 0
             state = str(getattr(row, "STATE", "") or "")

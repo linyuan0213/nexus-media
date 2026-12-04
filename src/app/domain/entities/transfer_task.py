@@ -45,6 +45,9 @@ class TransferTask:
     unknown_dir: str | None = None
     """未识别文件存放目录"""
 
+    src_backend_id: str = "local"
+    """源存储后端 ID"""
+
     dst_backend_id: str = "local"
     """目标存储后端 ID"""
 
