@@ -111,21 +111,25 @@ class TestDatabaseModels:
         from app.db.models import TRANSFERLEDGER
 
         record = TRANSFERLEDGER(
+            LEDGER_KEY="test-ledger",
+            SOURCE_KEY="test-source",
+            DEST_KEY="test-dest",
             MODE="link",
-            TYPE="TV",
+            MEDIA_TYPE="TV",
             CATEGORY="",
             TMDBID=0,
             TITLE="Test",
             YEAR="",
-            SEASON_EPISODE="",
+            SEASON_NUMBER=1,
+            EPISODE_NUMBER=1,
             SOURCE="/src/test.mkv",
             SOURCE_PATH="/src",
             SOURCE_FILENAME="test.mkv",
-            DEST="/dest/test.mkv",
             DEST_PATH="/dest",
             DEST_FILENAME="test.mkv",
-            DST_BACKEND=None,
-            DATE="",
+            DEST_BACKEND="local",
+            FIRST_AT="2024-01-01 00:00:00",
+            LAST_AT="2024-01-01 00:00:00",
         )
         db_session.add(record)
         db_session.commit()
@@ -133,3 +137,6 @@ class TestDatabaseModels:
         result = db_session.query(TRANSFERLEDGER).filter_by(SOURCE="/src/test.mkv").first()
         assert result is not None
         assert result.MODE == "link"
+        assert result.MEDIA_TYPE == "TV"
+        assert result.SEASON_NUMBER == 1
+        assert result.EPISODE_NUMBER == 1
