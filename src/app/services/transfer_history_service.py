@@ -1,7 +1,7 @@
 import os
 from math import floor
 from types import SimpleNamespace
-from typing import Callable
+from typing import Any, Callable
 from urllib.parse import quote
 
 import log
@@ -39,6 +39,7 @@ class TransferHistoryService:
         self._poster_resolver = poster_resolver
         self._metadata_gateway = metadata_gateway
         self._subscribe_repo = subscribe_repo
+        self._lifecycle_repo: Any = None
         # 进程级 memo：同一身份只回源一次，跨页复用
         self._poster_memo: dict[str, str] = {}
 
@@ -210,8 +211,14 @@ class TransferHistoryService:
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached
-        result = self._filetransfer.get_transfer_history(search_str, page, page_num, media_type)
-        if result is None:
+        ledger_reader = getattr(self._filetransfer, "get_ledger_history", None)
+        ledger_result = ledger_reader(search_str, page, page_num, media_type) if callable(ledger_reader) else None
+        result = (
+            ledger_result
+            if isinstance(ledger_result, tuple) and len(ledger_result) == 2
+            else self._filetransfer.get_transfer_history(search_str, page, page_num, media_type)
+        )
+        if not result:
             total_count, historys = 0, []
         else:
             total_count, historys = result
@@ -245,36 +252,64 @@ class TransferHistoryService:
         return dto
 
     def get_transfer_statistics(self, days=90, scope: str | None = None) -> dict:
-        """获取转移统计（带缓存）"""
-        cache_key = self._cache_key("stats", days, scope or "lifecycle")
+        """获取转移/入库统计；scope=lifecycle 只读入库生命周期."""
+        chosen = scope or "lifecycle"
+        cache_key = self._cache_key("stats", days, chosen)
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached
-        data = {}
-        for statistic in self._filetransfer.get_transfer_statistics(days) or []:
-            if not statistic[2]:
-                continue
-            label = statistic[1]
-            parsed = ProviderMediaType.from_value(statistic[0])
-            if parsed not in (ProviderMediaType.MOVIE, ProviderMediaType.SERIES, ProviderMediaType.ANIME):
-                continue
-            entry = data.setdefault(label, {"movie": 0, "tv": 0, "anime": 0})
-            if parsed == ProviderMediaType.MOVIE:
-                entry["movie"] = statistic[2]
-            elif parsed == ProviderMediaType.SERIES:
-                entry["tv"] = statistic[2]
-            elif parsed == ProviderMediaType.ANIME:
-                entry["anime"] = statistic[2]
-        labels = list(data.keys())
-        # 按天去重剧数（仅电视剧，用于首页卡片趋势口径对齐）
-        series_by_date = {s[0]: s[1] for s in self._filetransfer.get_transfer_series_statistics(days) or []}
-        result = {
-            "labels": labels,
-            "movie_nums": [data[label]["movie"] for label in labels],
-            "tv_nums": [data[label]["tv"] for label in labels],
-            "anime_nums": [data[label]["anime"] for label in labels],
-            "tv_series_nums": [series_by_date.get(label, 0) for label in labels],
-        }
+        if chosen == "lifecycle" and getattr(self, "_lifecycle_repo", None) is not None:
+            raw = self._lifecycle_repo.get_in_library_statistics(days) or {}
+            labels = list(raw.keys())
+            result = {
+                "labels": labels,
+                "movie_nums": [int((raw[label] or {}).get("movie", 0)) for label in labels],
+                "tv_nums": [int((raw[label] or {}).get("tv", 0)) for label in labels],
+                "anime_nums": [int((raw[label] or {}).get("anime", 0)) for label in labels],
+                "tv_series_nums": [0 for _ in labels],
+            }
+            series = self._lifecycle_repo.get_in_library_series_statistics(days) or []
+            series_by_date = {row[0]: int(row[1]) for row in series}
+            result["tv_series_nums"] = [series_by_date.get(label, 0) for label in labels]
+        else:
+            ledger_stats = getattr(self._filetransfer, "get_ledger_statistics", None)
+            ledger_data = ledger_stats(days) if callable(ledger_stats) else None
+            stats = ledger_data if isinstance(ledger_data, list) else self._filetransfer.get_transfer_statistics(days)
+            data: dict[str, dict[str, int]] = {}
+            for statistic in stats or []:
+                if not statistic[2]:
+                    continue
+                label = statistic[1]
+                parsed = ProviderMediaType.from_value(statistic[0])
+                if parsed not in (
+                    ProviderMediaType.MOVIE,
+                    ProviderMediaType.SERIES,
+                    ProviderMediaType.ANIME,
+                ):
+                    continue
+                entry = data.setdefault(label, {"movie": 0, "tv": 0, "anime": 0})
+                if parsed == ProviderMediaType.MOVIE:
+                    entry["movie"] = statistic[2]
+                elif parsed == ProviderMediaType.SERIES:
+                    entry["tv"] = statistic[2]
+                elif parsed == ProviderMediaType.ANIME:
+                    entry["anime"] = statistic[2]
+            labels = list(data.keys())
+            series_reader = getattr(self._filetransfer, "get_ledger_series_statistics", None)
+            ledger_series = series_reader(days) if callable(series_reader) else None
+            series = (
+                ledger_series
+                if isinstance(ledger_series, list)
+                else self._filetransfer.get_transfer_series_statistics(days)
+            )
+            series_by_date = {row[0]: int(row[1]) for row in series or []}
+            result = {
+                "labels": labels,
+                "movie_nums": [data[label]["movie"] for label in labels],
+                "tv_nums": [data[label]["tv"] for label in labels],
+                "anime_nums": [data[label]["anime"] for label in labels],
+                "tv_series_nums": [series_by_date.get(label, 0) for label in labels],
+            }
         self._cache.set(cache_key, result, ttl=self._cache_ttl)
         return result
 
@@ -365,7 +400,11 @@ class TransferHistoryService:
         self._cache.clear()
 
     def clear_history(self):
-        """清空识别记录"""
-        self._filetransfer.delete_transfer()
+        """清空识别记录：优先清理账本，同时清空黑名单."""
+        purge = getattr(self._filetransfer, "purge_all_ledger_history", None)
+        if callable(purge):
+            purge()
+        else:
+            self._filetransfer.delete_transfer()
         self._filetransfer.truncate_transfer_blacklist()
         self._cache.clear()

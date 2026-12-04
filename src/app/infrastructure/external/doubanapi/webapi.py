@@ -162,11 +162,15 @@ class DoubanWeb:
         if not req_url:
             return None
         request_url = req_url % kwargs
-        response = cls._get_client().get(url=request_url, auth=CookieAuth(cookie))
+        client = cls._get_client()
+        response = client.get(url=request_url, auth=CookieAuth(cookie), raise_for_status=False)
         text = response.text
-        if cookie and ("禁止访问" in text or "/misc/sorry" in str(response.url)):
+        rejected = response.status_code in {403, 418} or (
+            cookie and ("禁止访问" in text or "/misc/sorry" in str(response.url))
+        )
+        if cookie and rejected:
             log.warn("[Douban]配置的 Cookie 被豆瓣拒绝，自动改用匿名请求")
-            text = cls._get_client().get(url=request_url, auth=CookieAuth(None)).text
+            text = client.get(url=request_url, auth=CookieAuth(None), raise_for_status=False).text
         return text
 
     @classmethod
@@ -182,7 +186,11 @@ class DoubanWeb:
         req_url = cls._weburls.get(url)
         if not req_url:
             return None
-        return cls._get_client().get(url=req_url % kwargs).text
+        response = cls._get_client().get(url=req_url % kwargs, raise_for_status=False)
+        if response.status_code in {403, 418}:
+            log.warn(f"[Douban]RSS 请求被拒绝: HTTP {response.status_code}")
+            return None
+        return response.text
 
     @staticmethod
     def __get_json(json):
@@ -195,7 +203,10 @@ class DoubanWeb:
         if not xml:
             return None
 
-        tree = etree.XML(xml.encode("utf-8"))
+        try:
+            tree = etree.XML(xml.encode("utf-8"))
+        except etree.XMLSyntaxError, TypeError, ValueError:
+            return None
         items: Any = tree.xpath("//item")
         if not items:
             return None

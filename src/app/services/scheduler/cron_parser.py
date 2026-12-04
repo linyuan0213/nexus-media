@@ -49,6 +49,9 @@ class CronParser:
         if not next_run_time:
             next_run_time = undefined
 
+        registry = getattr(self._core, "_job_registry", None)
+        if registry is not None and hasattr(registry, "wrap_job"):
+            func = registry.wrap_job(func, job_id, dedupe_seconds=60)
         job = None
         cron = str(cron).strip() if cron else ""
         if not cron:
@@ -70,7 +73,7 @@ class CronParser:
                     misfire_grace_time=misfire_grace_time,
                     coalesce=coalesce,
                 )
-            except (ServiceError, RepositoryError):
+            except ServiceError, RepositoryError:
                 raise
             except Exception as e:
                 log.info(f"{func_desc}时间cron表达式配置格式错误：{cron} {str(e)}")
@@ -122,7 +125,7 @@ class CronParser:
                         func_desc, str(start_hour).rjust(2, "0"), str(start_minute).rjust(2, "0")
                     )
                 )
-            except (ServiceError, RepositoryError):
+            except ServiceError, RepositoryError:
                 raise
             except Exception as e:
                 log.info(f"{func_desc}时间 时间范围随机模式 配置格式错误：{cron} {str(e)}")
@@ -136,7 +139,7 @@ class CronParser:
                 for t in times:
                     hour, minute = t.split(":")
                     parsed.append((int(hour), int(minute)))
-            except (ServiceError, RepositoryError):
+            except ServiceError, RepositoryError:
                 raise
             except Exception as e:
                 log.info(f"{func_desc}时间 配置格式错误：{str(e)}")
@@ -162,7 +165,7 @@ class CronParser:
         else:
             try:
                 hours = float(cron)
-            except (ServiceError, RepositoryError):
+            except ServiceError, RepositoryError:
                 raise
             except Exception as e:
                 log.info(f"{func_desc}时间 配置格式错误：{str(e)}")

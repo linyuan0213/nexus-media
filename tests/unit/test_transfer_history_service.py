@@ -270,7 +270,7 @@ class TestTransferHistoryService:
 
     def test_clear_history(self, service, mock_filetransfer):
         service.clear_history()
-        mock_filetransfer.delete_transfer.assert_called_once()
+        mock_filetransfer.purge_all_ledger_history.assert_called_once()
         mock_filetransfer.truncate_transfer_blacklist.assert_called_once()
 
 

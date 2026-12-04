@@ -24,13 +24,12 @@ class JobRegistry:
     @staticmethod
     def _dedupe_seconds(task: object) -> int:
         """按任务周期计算去重窗口：interval 取半周期，cron 默认 60 秒。"""
-        trigger = str(getattr(task, "get", lambda _key, default=None: default)("trigger", "") or "")
+        trigger = str(getattr(task, "trigger", "interval") or "interval")
         if trigger != "interval":
             return 60
-        getter = getattr(task, "get", lambda _key, default=0: default)
-        total = int(getter("hours", 0) or 0) * 3600
-        total += int(getter("minutes", 0) or 0) * 60
-        total += int(getter("seconds", 0) or 0)
+        total = int(getattr(task, "hours", 0) or 0) * 3600
+        total += int(getattr(task, "minutes", 0) or 0) * 60
+        total += int(getattr(task, "seconds", 0) or 0)
         return max(1, total // 2)
 
     @staticmethod
