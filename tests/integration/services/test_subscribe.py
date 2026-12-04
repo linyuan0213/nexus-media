@@ -339,10 +339,16 @@ class TestSubscribeHistoryService:
         repo = MagicMock()
         subscribe = MagicMock()
         rss_helper = MagicMock()
+        user = MagicMock(user_id=1)
+        owned = MagicMock(user_id=1, id=11)
+        foreign = MagicMock(user_id=2, id=22)
+        repo.get_all.return_value = [owned, foreign]
         svc = SubscribeHistoryService(history_repo=repo, subscribe=subscribe, rss_helper=rss_helper)
-        svc.truncate(MagicMock(user_id=1))
-        rss_helper.truncate_rss_history.assert_called_once()
-        subscribe.truncate_rss_episodes.assert_called_once()
+        svc.truncate(user)
+        repo.get_all.assert_called_once_with(user=user)
+        repo.delete.assert_called_once_with(11)
+        rss_helper.truncate_rss_history.assert_not_called()
+        subscribe.truncate_rss_episodes.assert_not_called()
 
 
 class TestSubscribeCalendarService:
