@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from app.core.exceptions import ValidationError
 from app.services.transfer.media_file_deletion_service import MediaFileDeletionService
+from app.utils.transfer_ledger import decode_ledger_id
 
 
 class HistoryActionService:
@@ -26,8 +27,16 @@ class HistoryActionService:
         records = self._load_records(logids)
         found = {int(record.ID) for record in records}
         if records:
-            self._history.delete_transfer_logs([record.ID for record in records])
             for record in records:
+                raw_id = decode_ledger_id(record.ID)
+                if raw_id is not None:
+                    self._history.purge_ledger_by_id(raw_id)
+                    continue
+                self._history.purge_ledger_by_dest(
+                    str(record.DEST_PATH or ""),
+                    str(record.DEST_FILENAME or ""),
+                )
+                self._history.delete_transfer_logs([record.ID])
                 self._history.delete_transfer_blacklist(
                     os.path.join(str(record.SOURCE_PATH or ""), str(record.SOURCE_FILENAME or ""))
                 )
@@ -125,7 +134,9 @@ class HistoryActionService:
                 results.append({"id": int(logid), "target": target, "state": state, "message": ""})
             if valid_targets:
                 checked_at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-                self._history.update_transfer_file_state(int(record.ID), files_checked_at=checked_at)
+                raw_id = decode_ledger_id(record.ID)
+                if raw_id is None:
+                    self._history.update_transfer_file_state(int(record.ID), files_checked_at=checked_at)
                 record.FILES_CHECKED_AT = checked_at
                 record.files_checked_at = checked_at
         return results
@@ -174,6 +185,22 @@ class HistoryActionService:
 
     def persist_file_state(self, record, target: str, state: str, deleted_at: str | None = None) -> None:
         clear_deleted_at = state == "present"
+        raw_id = decode_ledger_id(record.ID)
+        if raw_id is not None:
+            self._history.update_ledger_file_state_by_id(
+                raw_id,
+                target,
+                state,
+                deleted_at,
+                user_deleted=True,
+            )
+            if target == "source":
+                record.SOURCE_STATE = state
+                record.SOURCE_DELETED_AT = None if clear_deleted_at else deleted_at
+            else:
+                record.DEST_STATE = state
+                record.DEST_DELETED_AT = None if clear_deleted_at else deleted_at
+            return
         if target == "source":
             self._history.update_transfer_file_state(
                 int(record.ID),

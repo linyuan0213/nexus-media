@@ -20,6 +20,7 @@ from app.db.models import (
     SubscribeMovies,
     SubscribeSearchCursor,
     SubscribeTorrents,
+    SubscribeTvEpisodeItem,
     SubscribeTvEpisodes,
     SubscribeTvs,
 )
@@ -30,20 +31,14 @@ from app.domain.entities.rss import SubscribeState
 from app.domain.legacy_ref import parse_legacy_ref
 from app.domain.media_types import ProviderMediaType
 from app.domain.metadata_policy import ANCHOR_POLICY
+from app.domain.season import (
+    episode_range,
+    parse_episode_numbers,
+    season_label,
+    season_number,
+)
 from app.schemas.auth import UserContext
 from app.utils.json_utils import JsonUtils
-
-_SEASON_PATTERN = re.compile(r"^S?(\d+)$", re.IGNORECASE)
-
-
-def _normalize_tv_season(value: object) -> str:
-    """订阅季号统一为 Sxx；范围/自定义值保持原样。"""
-    text = str(value or "").strip()
-    if not text:
-        return ""
-    match = _SEASON_PATTERN.fullmatch(text)
-    return f"S{int(match.group(1)):02d}" if match else text
-
 
 if TYPE_CHECKING:
 
@@ -240,16 +235,17 @@ class SubscribeRepository(BaseRepository):
         self,
         title: str,
         year: str | None = None,
-        season: str | None = None,
+        season: object | None = None,
         tmdbid: str | None = None,
         user_id: int | None = None,
         content_profile: str | None = None,
     ) -> int | str | None:
         """
-        获取订阅电视剧ID（按归属用户与内容画像收敛）
+        获取订阅电视剧ID（按归属用户与内容画像收敛；季比较使用 SEASON_NUMBER）
         """
         if not title:
             return None
+        season_no = season_number(season)
         with self.session() as db:
 
             def _scope(query):
@@ -269,14 +265,14 @@ class SubscribeRepository(BaseRepository):
 
             if tmdbid:
                 query = _scope(db.query(SubscribeTvs.ID).filter(SubscribeTvs.TMDBID == str(tmdbid)))
-                if season:
-                    query = query.filter(SubscribeTvs.SEASON == str(season))
+                if season_no is not None:
+                    query = query.filter(SubscribeTvs.SEASON_NUMBER == season_no)
                 ret = query.first()
                 if ret:
                     return ret[0]
             query = _scope(db.query(SubscribeTvs.ID).filter(SubscribeTvs.NAME == title))
-            if season:
-                query = query.filter(SubscribeTvs.SEASON == str(season))
+            if season_no is not None:
+                query = query.filter(SubscribeTvs.SEASON_NUMBER == season_no)
             if year:
                 query = query.filter(SubscribeTvs.YEAR == str(year))
             ret = query.first()
@@ -288,7 +284,7 @@ class SubscribeRepository(BaseRepository):
         self,
         provider: str,
         external_id: str,
-        season: str | None = None,
+        season: object | None = None,
         content_profile: str | None = None,
         user_id: int | None = None,
     ) -> int | None:
@@ -297,13 +293,14 @@ class SubscribeRepository(BaseRepository):
         external_id = str(external_id or "").strip()
         if not provider or not external_id:
             return None
+        season_no = season_number(season)
         with self.session() as db:
             query = db.query(SubscribeTvs.ID).filter(
                 SubscribeTvs.ANCHOR_PROVIDER == provider,
                 SubscribeTvs.ANCHOR_EXTERNAL_ID == external_id,
             )
-            if season:
-                query = query.filter(SubscribeTvs.SEASON == str(season))
+            if season_no is not None:
+                query = query.filter(SubscribeTvs.SEASON_NUMBER == season_no)
             if user_id is not None:
                 query = query.filter(SubscribeTvs.USER_ID == user_id)
             if content_profile == "default":
@@ -621,7 +618,9 @@ class SubscribeRepository(BaseRepository):
             elif col == "DESC":
                 update_fields[col] = _trim_desc(v if isinstance(v, str) else str(v))
             elif k == "season":
-                update_fields[col] = _normalize_tv_season(v)
+                season_no = season_number(v)
+                update_fields["SEASON"] = season_label(season_no)
+                update_fields["SEASON_NUMBER"] = season_no
             else:
                 update_fields[col] = v
         if "STATE" in update_fields:
@@ -771,14 +770,15 @@ class SubscribeRepository(BaseRepository):
                 query = apply_owner_scope(query, SubscribeTvs, user)
             return query.all()
 
-    def find_tv_owner_user_id(self, tmdbid: str | None, season: str | None = None) -> int | None:
+    def find_tv_owner_user_id(self, tmdbid: str | None, season: object | None = None) -> int | None:
         """按 TMDB（+季）反查 TV 订阅归属用户（历史被清理后转移通知仍可定向）."""
         if not tmdbid:
             return None
+        season_no = season_number(season)
         with self.session() as db:
             query = db.query(SubscribeTvs.USER_ID).filter(SubscribeTvs.TMDBID == str(tmdbid))
-            if season:
-                query = query.filter(SubscribeTvs.SEASON == str(season))
+            if season_no is not None:
+                query = query.filter(SubscribeTvs.SEASON_NUMBER == season_no)
             row = query.order_by(SubscribeTvs.ID.desc()).first()
             value = row[0] if row else None
             return int(value) if value is not None else None
@@ -907,24 +907,18 @@ class SubscribeRepository(BaseRepository):
         with self.session() as db:
             db.query(SubscribeTvs).filter(SubscribeTvs.ID == int(rid)).update({"DESC": _trim_desc(desc)})
 
-    def is_exists_rss_tv(self, title: str, year: str | None = None, season: str | None = None) -> bool:
+    def is_exists_rss_tv(self, title: str, year: str | None = None, season: object | None = None) -> bool:
         """
-        判断RSS电视剧是否存在
+        判断RSS电视剧是否存在（季比较使用 SEASON_NUMBER）
         """
         if not title:
             return False
+        season_no = season_number(season)
         with self.session() as db:
-            if season:
-                count = (
-                    db.query(SubscribeTvs)
-                    .filter(SubscribeTvs.NAME == title, SubscribeTvs.YEAR == str(year), SubscribeTvs.SEASON == season)
-                    .count()
-                )
-            else:
-                count = (
-                    db.query(SubscribeTvs).filter(SubscribeTvs.NAME == title, SubscribeTvs.YEAR == str(year)).count()
-                )
-            return count > 0
+            query = db.query(SubscribeTvs).filter(SubscribeTvs.NAME == title, SubscribeTvs.YEAR == str(year))
+            if season_no is not None:
+                query = query.filter(SubscribeTvs.SEASON_NUMBER == season_no)
+            return query.count() > 0
 
     def insert_rss_tv(
         self,
@@ -996,10 +990,8 @@ class SubscribeRepository(BaseRepository):
             media_type=getattr(getattr(media_info, "type", None), "value", "tv") or "tv",
             content_profile=content_profile,
         )
-        if fuzzy_match and media_info.begin_season is None:
-            season_str = ""
-        else:
-            season_str = _normalize_tv_season(media_info.get_season_string())
+        season_no = season_number(media_info.begin_season)
+        season_str = season_label(season_no)
 
         with self.session() as db:
             if not rssid:
@@ -1011,15 +1003,15 @@ class SubscribeRepository(BaseRepository):
                     )
                     if content_profile:
                         dup_query = dup_query.filter(SubscribeTvs.CONTENT_PROFILE == content_profile)
-                    if season_str:
-                        dup_query = dup_query.filter(SubscribeTvs.SEASON == season_str)
+                    if season_no is not None:
+                        dup_query = dup_query.filter(SubscribeTvs.SEASON_NUMBER == season_no)
                 else:
                     dup_query = db.query(SubscribeTvs).filter(
                         SubscribeTvs.NAME == media_info.title,
                         SubscribeTvs.YEAR == str(media_info.year),
                     )
-                    if season_str:
-                        dup_query = dup_query.filter(SubscribeTvs.SEASON == season_str)
+                    if season_no is not None:
+                        dup_query = dup_query.filter(SubscribeTvs.SEASON_NUMBER == season_no)
                 if user_id is not None:
                     dup_query = dup_query.filter(SubscribeTvs.USER_ID == user_id)
                 if dup_query.count() > 0:
@@ -1030,6 +1022,7 @@ class SubscribeRepository(BaseRepository):
                     NAME=media_info.title,
                     YEAR=media_info.year,
                     SEASON=season_str,
+                    SEASON_NUMBER=season_no,
                     TMDBID=media_info.tmdb_id or None,
                     IMAGE=media_info.get_poster_image(),
                     RSS_SITES=JsonUtils.dumps(rss_sites),
@@ -1130,7 +1123,9 @@ class SubscribeRepository(BaseRepository):
             elif col == "DESC":
                 update_fields[col] = _trim_desc(v if isinstance(v, str) else str(v))
             elif k == "season":
-                update_fields[col] = _normalize_tv_season(v)
+                season_no = season_number(v)
+                update_fields["SEASON"] = season_label(season_no)
+                update_fields["SEASON_NUMBER"] = season_no
             else:
                 update_fields[col] = v
         if "STATE" in update_fields:
@@ -1150,12 +1145,8 @@ class SubscribeRepository(BaseRepository):
             update_fields["LACK"] = len(sync_episodes)
         with self.session() as db:
             if sync_episodes is not None:
-                episodes_str = ",".join(str(e) for e in sync_episodes)
-                ep_filter = cast(SubscribeTvEpisodes.RSSID, Integer) == int(rssid)
-                if db.query(SubscribeTvEpisodes).filter(ep_filter).count() > 0:
-                    db.query(SubscribeTvEpisodes).filter(ep_filter).update({"EPISODES": episodes_str})
-                else:
-                    db.add(SubscribeTvEpisodes(RSSID=rssid, EPISODES=episodes_str))
+                self._episode_parent(db, int(rssid))
+                self._write_episode_items(db, int(rssid), sync_episodes)
             query = db.query(SubscribeTvs).filter(SubscribeTvs.ID == int(rssid))
             if user is not None and not user.is_superadmin:
                 query = query.filter(SubscribeTvs.USER_ID == user.user_id)
@@ -1166,37 +1157,24 @@ class SubscribeRepository(BaseRepository):
         self,
         title: str | None = None,
         year: str | None = None,
-        season: str | None = None,
+        season: object | None = None,
         rssid: int | None = None,
         lack_episodes: list | None = None,
     ) -> None:
         """
-        更新电视剧缺失的集数
+        更新电视剧缺失的集数（集号统一为 int，季比较使用 SEASON_NUMBER）
         """
         if not title and not rssid:
             return
-        if not lack_episodes:
-            lack = 0
-            episodes: list[str] = []
-            new_current_ep: int | None = None
-        else:
-            lack = len(lack_episodes)
-            episodes = [str(epi) for epi in lack_episodes]
-            # current_ep 语义 = 首个待下载集 → 缺失集最小值（转移/刷新后同步推进）
-            nums = [int(e) for e in lack_episodes if str(e).isdigit()]
-            new_current_ep = min(nums) if nums else None
+        missing = parse_episode_numbers(lack_episodes)
+        lack = len(missing)
+        # current_ep 语义 = 首个待下载集 → 缺失集最小值（转移/刷新后同步推进）
+        new_current_ep = missing[0] if missing else None
         with self.session() as db:
             if rssid:
-                # 内联 update_rss_tv_episodes，确保与 LACK 更新在同一事务
-                if (
-                    db.query(SubscribeTvEpisodes).filter(cast(SubscribeTvEpisodes.RSSID, Integer) == int(rssid)).count()
-                    > 0
-                ):
-                    db.query(SubscribeTvEpisodes).filter(cast(SubscribeTvEpisodes.RSSID, Integer) == int(rssid)).update(
-                        {"EPISODES": ",".join(episodes)}
-                    )
-                else:
-                    db.add(SubscribeTvEpisodes(RSSID=rssid, EPISODES=",".join(episodes)))
+                # 同一事务内同步缺失集明细
+                self._episode_parent(db, int(rssid))
+                self._write_episode_items(db, int(rssid), missing)
                 update_fields: dict = {"LACK": lack}
                 if new_current_ep is not None:
                     update_fields["CURRENT_EP"] = new_current_ep
@@ -1205,31 +1183,30 @@ class SubscribeRepository(BaseRepository):
                 update_fields = {"LACK": lack}
                 if new_current_ep is not None:
                     update_fields["CURRENT_EP"] = new_current_ep
-                db.query(SubscribeTvs).filter(
-                    SubscribeTvs.NAME == title, SubscribeTvs.YEAR == str(year), SubscribeTvs.SEASON == season
-                ).update(update_fields)
+                query = db.query(SubscribeTvs).filter(SubscribeTvs.NAME == title, SubscribeTvs.YEAR == str(year))
+                season_no = season_number(season)
+                if season_no is not None:
+                    query = query.filter(SubscribeTvs.SEASON_NUMBER == season_no)
+                query.update(update_fields)
 
     def update_rss_tv_total(self, rssid: int, total_ep: int, lack_episodes: list | None = None) -> None:
         """更新电视剧总集数（TMDB 集数增加时同步），同时可选更新缺失集"""
         if not rssid:
             return
-        lack = len(lack_episodes) if lack_episodes else 0
-        episodes_str = ",".join(str(e) for e in lack_episodes) if lack_episodes else ""
+        missing = parse_episode_numbers(lack_episodes)
+        lack = len(missing)
         with self.session() as db:
             db.query(SubscribeTvs).filter(SubscribeTvs.ID == int(rssid)).update(
                 {"TOTAL_EP": total_ep, "TOTAL": total_ep, "LACK": lack}
             )
             if rssid:
-                existing = db.query(SubscribeTvEpisodes).filter(SubscribeTvEpisodes.RSSID == int(rssid)).first()
-                if existing:
-                    existing.EPISODES = episodes_str
-                else:
-                    db.add(SubscribeTvEpisodes(RSSID=str(rssid), EPISODES=episodes_str))
+                self._episode_parent(db, int(rssid))
+                self._write_episode_items(db, int(rssid), missing)
 
     def delete_rss_tv(
         self,
         title: str | None = None,
-        season: str | None = None,
+        season: object | None = None,
         rssid: int | None = None,
         tmdbid: str | None = None,
         user: UserContext | None = None,
@@ -1239,6 +1216,7 @@ class SubscribeRepository(BaseRepository):
         """
         if not title and not rssid:
             return 0
+        season_no = season_number(season)
         with self.session() as db:
 
             def _scope(query):
@@ -1250,15 +1228,15 @@ class SubscribeRepository(BaseRepository):
                 # 内联查找，确保后续删除在同一事务上下文，并先按归属收敛
                 if tmdbid:
                     query = _scope(db.query(SubscribeTvs.ID).filter(SubscribeTvs.TMDBID == tmdbid))
-                    if season:
-                        query = query.filter(SubscribeTvs.SEASON == season)
+                    if season_no is not None:
+                        query = query.filter(SubscribeTvs.SEASON_NUMBER == season_no)
                     ret = query.first()
                     if ret:
                         rssid = ret[0]
                 if not rssid:
                     query = _scope(db.query(SubscribeTvs).filter(SubscribeTvs.NAME == title))
-                    if season:
-                        query = query.filter(SubscribeTvs.SEASON == str(season))
+                    if season_no is not None:
+                        query = query.filter(SubscribeTvs.SEASON_NUMBER == season_no)
                     items = query.all()
                     if items:
                         if tmdbid:
@@ -1276,16 +1254,20 @@ class SubscribeRepository(BaseRepository):
                 if tv:
                     title_filter = tv.NAME if tv.NAME else ""
                     year_filter = str(tv.YEAR) if tv.YEAR else ""
-                    season_filter = str(tv.SEASON) if tv.SEASON else ""
                     if title_filter:
-                        db.query(SubscribeTorrents).filter(
+                        torrent_query = db.query(SubscribeTorrents).filter(
                             SubscribeTorrents.TITLE == title_filter,
                             SubscribeTorrents.YEAR == year_filter,
-                            SubscribeTorrents.SEASON == season_filter,
-                        ).delete()
-                    db.query(SubscribeTvEpisodes).filter(
-                        cast(SubscribeTvEpisodes.RSSID, Integer) == int(rssid)
-                    ).delete()
+                        )
+                        if tv.SEASON_NUMBER is not None:
+                            torrent_query = torrent_query.filter(SubscribeTorrents.SEASON_NUMBER == tv.SEASON_NUMBER)
+                        torrent_query.delete()
+                    db.query(SubscribeTvEpisodeItem).filter(
+                        cast(SubscribeTvEpisodeItem.RSSID, Integer) == int(rssid)
+                    ).delete(synchronize_session=False)
+                    db.query(SubscribeTvEpisodes).filter(cast(SubscribeTvEpisodes.RSSID, Integer) == int(rssid)).delete(
+                        synchronize_session=False
+                    )
                     db.delete(tv)
                     return 1
             return 0
@@ -1294,15 +1276,16 @@ class SubscribeRepository(BaseRepository):
         self,
         title: str | None = None,
         year: str | None = None,
-        season: str | None = None,
+        season: object | None = None,
         rssid: int | None = None,
         state: str = SubscribeState.RUNNING.value,
     ) -> None:
         """
-        更新电视剧订阅状态
+        更新电视剧订阅状态（季比较使用 SEASON_NUMBER）
         """
         if not title and not rssid:
             return
+        season_no = season_number(season)
         now = time.strftime("%Y-%m-%d %H:%M:%S")
         with self.session() as db:
             if rssid:
@@ -1314,11 +1297,34 @@ class SubscribeRepository(BaseRepository):
                 update_values: dict[str, Any] = {"STATE": state, "STATE_UPDATED_AT": now}
                 if state != SubscribeState.ERROR.value:
                     update_values.update({"RETRY_COUNT": 0, "NEXT_RETRY_AT": None})
-                db.query(SubscribeTvs).filter(
-                    SubscribeTvs.NAME == title, SubscribeTvs.YEAR == str(year), SubscribeTvs.SEASON == season
-                ).update(type_cast(Any, update_values))
+                query = db.query(SubscribeTvs).filter(SubscribeTvs.NAME == title, SubscribeTvs.YEAR == str(year))
+                if season_no is not None:
+                    query = query.filter(SubscribeTvs.SEASON_NUMBER == season_no)
+                query.update(type_cast(Any, update_values))
 
     # ==================== RSS TV Episodes ====================
+
+    @staticmethod
+    def _episode_parent(db, rid: int, scope: dict | None = None) -> SubscribeTvEpisodes:
+        parent = db.query(SubscribeTvEpisodes).filter(cast(SubscribeTvEpisodes.RSSID, Integer) == int(rid)).first()
+        if parent is None:
+            parent = SubscribeTvEpisodes(RSSID=str(int(rid)), **(scope or {}))
+            db.add(parent)
+            db.flush()
+        elif scope:
+            for key, value in scope.items():
+                if value is not None:
+                    setattr(parent, key, value)
+        return parent
+
+    @staticmethod
+    def _write_episode_items(db, rid: int, episodes: list | None) -> None:
+        numbers = parse_episode_numbers(episodes)
+        db.query(SubscribeTvEpisodeItem).filter(cast(SubscribeTvEpisodeItem.RSSID, Integer) == int(rid)).delete(
+            synchronize_session=False
+        )
+        for episode in numbers:
+            db.add(SubscribeTvEpisodeItem(RSSID=str(int(rid)), EPISODE=int(episode)))
 
     def is_exists_rss_tv_episodes(self, rid: int | None) -> bool:
         """
@@ -1336,35 +1342,29 @@ class SubscribeRepository(BaseRepository):
         """
         if not rid:
             return
-        if not episodes:
-            episodes = []
-        else:
-            episodes = [str(epi) for epi in episodes]
         with self.session() as db:
             subscription = db.query(SubscribeTvs).filter(SubscribeTvs.ID == int(rid)).first()
             scope = _subscription_scope(subscription)
-            existing = (
-                db.query(SubscribeTvEpisodes).filter(cast(SubscribeTvEpisodes.RSSID, Integer) == int(rid)).first()
-            )
-            if existing:
-                existing.EPISODES = ",".join(episodes)
-                for key, value in scope.items():
-                    if value is not None:
-                        setattr(existing, key, value)
-            else:
-                db.add(SubscribeTvEpisodes(RSSID=rid, EPISODES=",".join(episodes), **scope))
+            self._episode_parent(db, int(rid), scope)
+            self._write_episode_items(db, int(rid), episodes)
 
     def get_rss_tv_episodes(self, rid: int | None) -> list[int] | None:
         """
-        查询电视剧订阅缺失剧集
+        查询电视剧订阅缺失剧集（CSV 仅为存储编码，返回 int 列表）
         """
         if not rid:
             return []
         with self.session() as db:
-            ret = db.query(SubscribeTvEpisodes.EPISODES).filter(cast(SubscribeTvEpisodes.RSSID, Integer) == rid).first()
-            if ret:
-                return [int(epi) for epi in str(ret[0]).split(",")]
-            return None
+            parent = db.query(SubscribeTvEpisodes).filter(cast(SubscribeTvEpisodes.RSSID, Integer) == int(rid)).first()
+            if parent is None:
+                return None
+            rows = (
+                db.query(SubscribeTvEpisodeItem.EPISODE)
+                .filter(cast(SubscribeTvEpisodeItem.RSSID, Integer) == int(rid))
+                .order_by(SubscribeTvEpisodeItem.EPISODE.asc())
+                .all()
+            )
+            return [int(row[0]) for row in rows]
 
     def delete_rss_tv_episodes(self, rid: int | None) -> None:
         """
@@ -1373,7 +1373,12 @@ class SubscribeRepository(BaseRepository):
         if not rid:
             return
         with self.session() as db:
-            db.query(SubscribeTvEpisodes).filter(cast(SubscribeTvEpisodes.RSSID, Integer) == int(rid)).delete()
+            db.query(SubscribeTvEpisodeItem).filter(cast(SubscribeTvEpisodeItem.RSSID, Integer) == int(rid)).delete(
+                synchronize_session=False
+            )
+            db.query(SubscribeTvEpisodes).filter(cast(SubscribeTvEpisodes.RSSID, Integer) == int(rid)).delete(
+                synchronize_session=False
+            )
 
     def truncate_rss_episodes(self) -> None:
         """
@@ -1390,9 +1395,12 @@ class SubscribeRepository(BaseRepository):
                 )
                 .all()
             }
+            item_query = db.query(SubscribeTvEpisodeItem)
             query = db.query(SubscribeTvEpisodes)
             if active_ids:
+                item_query = item_query.filter(~cast(SubscribeTvEpisodeItem.RSSID, Integer).in_(active_ids))
                 query = query.filter(~cast(SubscribeTvEpisodes.RSSID, Integer).in_(active_ids))
+            item_query.delete(synchronize_session=False)
             query.delete(synchronize_session=False)
 
     # ==================== RSS History ====================
@@ -1458,22 +1466,22 @@ class SubscribeRepository(BaseRepository):
             count = db.query(SubscribeHistory).filter(cast(SubscribeHistory.RSSID, Integer) == rssid).count()
             return count > 0
 
-    def check_rss_history(self, type_str: str, name: str, year: str, season: str) -> bool:
+    def check_rss_history(self, type_str: str, name: str, year: str, season: object | None) -> bool:
         """
-        检查RSS历史是否存在
+        检查RSS历史是否存在（季比较使用 SEASON_NUMBER）
         """
+        season_no = season_number(season)
         with self.session() as db:
-            count = (
-                db.query(SubscribeHistory)
-                .filter(
-                    SubscribeHistory.TYPE == type_str,
-                    SubscribeHistory.NAME == name,
-                    SubscribeHistory.YEAR == year,
-                    SubscribeHistory.SEASON == season,
-                )
-                .count()
+            query = db.query(SubscribeHistory).filter(
+                SubscribeHistory.TYPE == type_str,
+                SubscribeHistory.NAME == name,
+                SubscribeHistory.YEAR == year,
             )
-            return count > 0
+            if season_no is None:
+                query = query.filter(SubscribeHistory.SEASON_NUMBER.is_(None))
+            else:
+                query = query.filter(SubscribeHistory.SEASON_NUMBER == season_no)
+            return query.count() > 0
 
     def insert_rss_history(
         self,
@@ -1484,7 +1492,7 @@ class SubscribeRepository(BaseRepository):
         tmdbid: str,
         image: str,
         desc: str,
-        season: str | None = None,
+        season: object | None = None,
         total: str | None = None,
         start: str | None = None,
         note: str = "",
@@ -1500,10 +1508,11 @@ class SubscribeRepository(BaseRepository):
         naming_profile: str | None = None,
     ) -> None:
         """
-        登记RSS历史（user_id 为归属用户）
+        登记RSS历史（user_id 为归属用户；季号以 SEASON_NUMBER 为准）
         """
         # SEASON/TOTAL/START 为 NOT NULL：电影等无季/集信息时兜底为空串/0，避免约束失败
-        season = season or ""
+        season_no = season_number(season)
+        season = season_label(season_no)
         total = "0" if total is None else str(total)
         start = "0" if start is None else str(start)
         scope = _history_scope(
@@ -1529,6 +1538,7 @@ class SubscribeRepository(BaseRepository):
                     YEAR=year,
                     TMDBID=tmdbid,
                     SEASON=season,
+                    SEASON_NUMBER=season_no,
                     IMAGE=image,
                     DESC=_trim_desc(desc),
                     TOTAL=total,
@@ -1549,7 +1559,7 @@ class SubscribeRepository(BaseRepository):
         tmdbid: str,
         image: str,
         desc: str,
-        season: str | None = None,
+        season: object | None = None,
         total: str | None = None,
         start: str | None = None,
         note: str = "",
@@ -1568,7 +1578,8 @@ class SubscribeRepository(BaseRepository):
         登记或更新RSS历史：按媒体维度去重，同一 TMDB ID + 季的记录只保留一条
         """
         # SEASON/TOTAL/START 为 NOT NULL：电影等无季/集信息时兜底为空串/0，避免约束失败
-        season = season or ""
+        season_no = season_number(season)
+        season = season_label(season_no)
         total = "0" if total is None else str(total)
         start = "0" if start is None else str(start)
         scope = _history_scope(
@@ -1593,15 +1604,10 @@ class SubscribeRepository(BaseRepository):
             )
             if user_id is not None:
                 query = query.filter(SubscribeHistory.USER_ID == user_id)
-            if season:
-                query = query.filter(SubscribeHistory.SEASON == season)
+            if season_no is not None:
+                query = query.filter(SubscribeHistory.SEASON_NUMBER == season_no)
             else:
-                query = query.filter(
-                    or_(
-                        SubscribeHistory.SEASON == None,  # noqa: E711
-                        SubscribeHistory.SEASON == "",
-                    )
-                )
+                query = query.filter(SubscribeHistory.SEASON_NUMBER.is_(None))
             if tmdbid:
                 query = query.filter(SubscribeHistory.TMDBID == tmdbid)
             elif anchor_external_id:
@@ -1621,6 +1627,8 @@ class SubscribeRepository(BaseRepository):
             finish_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time()))
             if existing:
                 existing.RSSID = str(rssid or "")
+                existing.SEASON = season
+                existing.SEASON_NUMBER = season_no
                 existing.IMAGE = image
                 existing.DESC = _trim_desc(desc)
                 existing.TOTAL = int(total or 0)
@@ -1639,6 +1647,7 @@ class SubscribeRepository(BaseRepository):
                         YEAR=year,
                         TMDBID=tmdbid,
                         SEASON=season,
+                        SEASON_NUMBER=season_no,
                         IMAGE=image,
                         DESC=_trim_desc(desc),
                         TOTAL=total,
@@ -1690,11 +1699,13 @@ class SubscribeRepository(BaseRepository):
         anchor_external_id: str | None = None,
         content_profile: str | None = None,
     ) -> None:
-        """插入 RSS 种子记录"""
+        """插入 RSS 种子记录（同时写入季集数值列）"""
         if enclosure and enclosure.startswith("magnet:"):
             enclosure = enclosure.split("&")[0]
         elif enclosure and len(enclosure) > 4000:
             enclosure = enclosure[:4000]
+        season_no = season_number(season)
+        episode_no, episode_end = episode_range(episode)
         with self.session() as db:
             db.add(
                 SubscribeTorrents(
@@ -1705,6 +1716,9 @@ class SubscribeRepository(BaseRepository):
                     YEAR=year,
                     SEASON=season,
                     EPISODE=episode,
+                    SEASON_NUMBER=season_no,
+                    EPISODE_NUMBER=episode_no,
+                    EPISODE_END=episode_end,
                     IDENTITY_ID=identity_id,
                     ANCHOR_PROVIDER=anchor_provider,
                     ANCHOR_EXTERNAL_ID=anchor_external_id,

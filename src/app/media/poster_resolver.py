@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
 
 import log
 from app.infrastructure.image_proxy.referer_registry import image_referer_registry
+from app.infrastructure.thread import ThreadExecutor
 from app.media.metadata.gateway import MetadataContext, MetadataGateway
 
 
@@ -46,14 +46,12 @@ def preferred_profile_poster(
     if not image or not content_profile or content_profile == "default":
         return image
     if provider and external_id:
-        executor = ThreadPoolExecutor(max_workers=1)
+        executor = ThreadExecutor.named("poster_resolve", max_workers=1)
         future = executor.submit(resolve_provider_poster, provider, external_id, media_type, metadata_gateway)
         try:
             poster = future.result(timeout=3)
         except Exception:  # noqa: BLE001 - 超时回退原图
             poster = ""
-        finally:
-            executor.shutdown(wait=False, cancel_futures=True)
         if poster:
             return poster
     try:

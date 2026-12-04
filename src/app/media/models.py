@@ -9,6 +9,7 @@ from app.core.constants import ANIME_GENREIDS
 from app.db.repositories.category_repo_adapter import CategoryConfigRepositoryAdapter
 from app.domain.media_ref import MediaRef
 from app.domain.media_types import ProviderMediaType, media_type_registry
+from app.domain.parsed_torrent import ParsedTorrent
 from app.infrastructure.image_proxy import ImageProxy
 from app.media.image_resolver import MediaImageResolver
 from app.media.message_image_policy import transform_message_image
@@ -42,8 +43,10 @@ class MediaInfo(BaseModel):
                 optional_str = annotation is str
                 optional_int = annotation is int
                 nullable = False
-            # int | str 是双形态字段，保留生产者给定的原始类型。
+            # int | str 是双形态字段，保留生产者给定的原始类型；None 归一为空值。
             if optional_str and optional_int:
+                if value is None:
+                    data[name] = 0
                 continue
             if optional_str and value is not None and not isinstance(value, str):
                 if isinstance(value, (bool, float, int)):
@@ -61,6 +64,9 @@ class MediaInfo(BaseModel):
                     except ValueError:
                         data[name] = 0
         return data
+
+    # 单条种子的解析结果；与可缓存的作品身份分离
+    parsed_seed: ParsedTorrent | None = Field(default=None, exclude=True)
 
     # ---- 识别相关 ----
     fileflag: bool = False
@@ -756,9 +762,7 @@ class MediaInfo(BaseModel):
         return MediaImageResolver.get_poster_image(self, original=original)
 
     def to_dict(self) -> dict:
-        resolved_type = media_type_registry.resolve_profile(self.content_profile) or media_type_registry.resolve(
-            self.media_type_key or self.type, self.content_profile
-        )
+        resolved_type = media_type_registry.resolve_for(self.media_type_key or self.type, self.content_profile)
         return {
             "id": self.tmdb_id,
             "orgid": self.tmdb_id,

@@ -25,6 +25,7 @@ class Qbittorrent(_IDownloadClient):
     client_id = "qbittorrent"
     client_type = "qbittorrent"
     client_name = "Qbittorrent"
+    color = "#3B82F6"
 
     config_schema = DownloaderConfigSchema(
         name="Qbittorrent",

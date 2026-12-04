@@ -80,6 +80,8 @@ class ProviderDescriptor(BaseModel):
     media_kinds: frozenset[MediaKind] = frozenset()
     content_profiles: frozenset[str] = frozenset()
     ref_prefixes: frozenset[str] = frozenset()
+    search_patterns: tuple[str, ...] = ()
+    search_priority: int = 100
     search_mode: str = ""
     rating_max: int = 10
     default_priority: int = 100
@@ -285,6 +287,10 @@ class DiscoveryFeed(BaseModel):
     kind: Literal["ranking", "trending", "latest", "calendar", "seasonal", "collection", "search"] = "latest"
     icon: str | None = None
     facets: list[str] = Field(default_factory=list)
+    # 仅声明可跨分页完成的全局排序；provider 自定义 facet 排序不占用此列表。
+    supported_sorts: list[str] = Field(default_factory=list)
+    # 可由通用服务完整枚举后排序、缓存再分页；与 provider 原生排序互斥。
+    finite: bool = False
     page_size: int = 20
 
 

@@ -19,6 +19,7 @@ from app.domain.enums import SearchType
 from app.domain.media_ref import media_series_scope_key
 from app.domain.media_type_utils import ProviderMediaTypeMapper
 from app.domain.media_types import ProviderMediaType, media_type_registry
+from app.domain.season import season_number
 from app.media.metadata.gateway import MetadataContext, MetadataGateway
 from app.media.service import MediaService
 from app.message import Message
@@ -438,7 +439,12 @@ class RssFeedStrategy:
                     continue
 
                 if not match_info.get("fuzzy_match"):
-                    if not media_info.provider_data and media_info.tmdb_id and self._metadata_gateway is not None:
+                    ref = media_info.get_media_ref()
+                    if not media_info.provider_data and ref is not None and self._metadata_gateway is not None:
+                        media_info.set_provider_data(
+                            self._metadata_gateway.details(ref.provider, ref.external_id, media_type=media_info.type)
+                        )
+                    elif not media_info.provider_data and media_info.tmdb_id and self._metadata_gateway is not None:
                         media_info.set_provider_data(
                             self._metadata_gateway.details("tmdb", media_info.tmdb_id, media_type=media_info.type)
                         )
@@ -458,7 +464,7 @@ class RssFeedStrategy:
                         else:
                             season = 1
                             if match_info.get("season"):
-                                season = int(str(match_info.get("season")).replace("S", ""))
+                                season = season_number(match_info.get("season")) or 1
                             total_ep = match_info.get("total")
                             current_ep = match_info.get("current_ep")
                             # 懒更新：TMDB 集数增加时自动同步，避免订阅停留在旧集数

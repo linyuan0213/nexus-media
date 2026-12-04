@@ -11,11 +11,42 @@ from loguru import logger
 
 from app.core.exceptions import ValidationError
 from app.media.display_image_policy import transform_display_image
-from app.media.metadata.models import DiscoveryPage
+from app.media.metadata.models import DiscoveryFeed, DiscoveryItem, DiscoveryPage
 from app.media.metadata.providers.discovery_builtin import register_builtin_discovery_providers
 from app.media.metadata.registry import MetadataRegistry
 from app.media.metadata.registry import registry as global_registry
 from app.services.library_presence_service import LibraryPresenceService
+
+_GLOBAL_SORTS = {
+    "rating_desc",
+    "rating_asc",
+    "year_desc",
+    "year_asc",
+    "release_date_desc",
+    "release_date_asc",
+}
+
+
+_MAX_FINITE_ITEMS = 500
+
+
+def _rating_value(item: DiscoveryItem) -> float | None:
+    for value in item.rating.values():
+        if value is not None:
+            return float(value)
+    return None
+
+
+def _year_value(item: DiscoveryItem) -> int | None:
+    return int(item.year) if item.year and item.year.isdigit() else None
+
+
+def _sort_discovery_items(items: list[DiscoveryItem], sort: str) -> list[DiscoveryItem]:
+    key = _rating_value if sort.startswith("rating") else _year_value
+    present = [item for item in items if key(item) is not None]
+    missing = [item for item in items if key(item) is None]
+    present.sort(key=lambda item: key(item) or 0, reverse=sort.endswith("desc"))
+    return [*present, *missing]
 
 
 class DiscoveryService:
@@ -42,6 +73,7 @@ class DiscoveryService:
         self._builtin_ready = not register_builtins
         self._cache_ttl = max(0, cache_ttl_seconds)
         self._cache: dict[str, tuple[datetime, DiscoveryPage]] = {}
+        self._sorted_cache: dict[str, tuple[datetime, list[DiscoveryItem], dict]] = {}
         self._cache_lock = threading.Lock()
 
     def list_sources(
@@ -88,9 +120,20 @@ class DiscoveryService:
                 raise ValidationError(f"无权访问私有来源: {provider}")
             if permissions is not None and required not in permissions:
                 raise ValidationError(f"缺少权限 {required}")
-        feeds = {item.key for item in target.feeds(None)}
-        if feed not in feeds:
+        feed_configs = {item.key: item for item in target.feeds(None)}
+        if feed not in feed_configs:
             raise ValidationError(f"未知 feed: {provider}/{feed}")
+        sort = str((filters or {}).get("sort") or "")
+        if sort in _GLOBAL_SORTS and sort not in feed_configs[feed].supported_sorts:
+            raise ValidationError(f"该来源不支持所选全局排序: {provider}/{feed}/{sort}")
+        if sort in _GLOBAL_SORTS and feed_configs[feed].finite:
+            return self._finite_sorted_items(
+                target,
+                feed_configs[feed],
+                page=max(1, page),
+                filters=filters or {},
+                sort=sort,
+            )
         cache_key = json.dumps(
             {"provider": provider, "feed": feed, "page": max(1, page), "filters": filters or {}},
             sort_keys=True,
@@ -124,6 +167,91 @@ class DiscoveryService:
             self._cache_put(cache_key, result)
         return result
 
+    def _finite_sorted_items(
+        self,
+        target: Any,
+        feed: DiscoveryFeed,
+        *,
+        page: int,
+        filters: dict,
+        sort: str,
+    ) -> DiscoveryPage:
+        provider = target.descriptor.provider_key
+        sorted_key = json.dumps(
+            {"provider": provider, "feed": feed.key, "filters": filters, "sort": sort},
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        facets = {}
+        with self._cache_lock:
+            cached = self._sorted_cache.get(sorted_key)
+            if cached is not None:
+                created, cached_items, facets = cached
+                if datetime.now() - created <= timedelta(seconds=self._cache_ttl):
+                    sorted_items = cached_items
+                else:
+                    self._sorted_cache.pop(sorted_key, None)
+                    sorted_items = None
+            else:
+                sorted_items = None
+        if sorted_items is None:
+            all_items: list[DiscoveryItem] = []
+            upstream_filters = dict(filters)
+            upstream_filters.pop("sort", None)
+            for fetch_page in range(1, 26):
+                try:
+                    result = target.items(feed.key, fetch_page, upstream_filters, None)
+                except Exception as exc:  # noqa: BLE001
+                    return DiscoveryPage(items=[], page=page, error=str(exc)[:300], retryable=True)
+                if result.error:
+                    return result
+                if fetch_page == 1:
+                    facets = result.facets
+                all_items.extend(result.items)
+                if not result.has_more:
+                    break
+            else:
+                return DiscoveryPage(
+                    items=[],
+                    page=page,
+                    error="该榜单超过 500 条，暂不支持全局排序",
+                    retryable=True,
+                )
+            if len(all_items) > _MAX_FINITE_ITEMS:
+                return DiscoveryPage(
+                    items=[],
+                    page=page,
+                    error="该榜单超过 500 条，暂不支持全局排序",
+                    retryable=True,
+                )
+            all_items = self._dedupe_items(DiscoveryPage(items=all_items)).items
+            sorted_items = _sort_discovery_items(all_items, sort)
+            with self._cache_lock:
+                if sorted_items:
+                    self._sorted_cache[sorted_key] = (datetime.now(), sorted_items, facets)
+        page_size = max(1, feed.page_size or 20)
+        start = (page - 1) * page_size
+        result = DiscoveryPage(
+            items=sorted_items[start : start + page_size],
+            page=page,
+            has_more=start + page_size < len(sorted_items),
+            facets=facets,
+        )
+        for discovery_item in result.items:
+            profile = str(getattr(discovery_item, "content_profile", "") or "")
+            if getattr(discovery_item, "poster", None):
+                discovery_item.poster = transform_display_image(profile, str(discovery_item.poster))
+            if getattr(discovery_item, "backdrop", None):
+                discovery_item.backdrop = transform_display_image(profile, str(discovery_item.backdrop))
+        self._library_presence.annotate(result.items)
+        page_key = json.dumps(
+            {"provider": provider, "feed": feed.key, "page": page, "filters": filters},
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        self._cache_put(page_key, result)
+        return result
+
     @staticmethod
     def _dedupe_items(page: DiscoveryPage) -> DiscoveryPage:
         """按内容锚点去重，合并同番号的不同版本（如 Blu-ray / 通常版）."""
@@ -146,6 +274,7 @@ class DiscoveryService:
     def clear_cache(self) -> None:
         with self._cache_lock:
             self._cache.clear()
+            self._sorted_cache.clear()
 
     def _cache_get(self, key: str) -> DiscoveryPage | None:
         if not self._cache_ttl:

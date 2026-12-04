@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+# 内建画像仍交给元数据识别；只有插件自定义画像才使用本地/番号锚点。
+CORE_CONTENT_PROFILES = frozenset({"", "default", "anime", "movie", "series", "tv"})
+
 
 class ProviderMediaType(str, Enum):
     """唯一内容类型值对象；TV/SERIES 是同一外部协议值."""
@@ -91,6 +94,11 @@ class MediaTypeDescriptor:
     aliases: tuple[str, ...] = ()
     content_profiles: tuple[str, ...] = ()
     plugin_id: str | None = None
+
+    def match_values(self) -> frozenset[str]:
+        """可比较的规范值：标准 key、展示名、结构类型、别名与画像 key."""
+        values = (self.key, self.display_name, self.kind.value, *self.aliases, *self.content_profiles)
+        return frozenset(str(item).strip().lower() for item in values if str(item).strip())
 
 
 @dataclass(frozen=True)
@@ -188,7 +196,7 @@ class MediaTypeRegistry:
                     content_profile=profile,
                 )
             return resolved
-        return self.resolve_profile(profile) or self.resolve(data.get("media_type") or data.get("type"), profile)
+        return self.resolve_for(data.get("media_type") or data.get("type"), profile)
 
     def resolve_profile(self, content_profile: str | None) -> MediaTypeRef | None:
         """按 content profile 找插件/核心描述符；找不到返回 None，不默认 movie."""
@@ -201,6 +209,35 @@ class MediaTypeRegistry:
         descriptor = sorted(matches, key=lambda item: item.key != "anime")[0]
         return self.resolve(descriptor.key, profile)
 
+    def resolve_for(self, value: Any = None, content_profile: str | None = None) -> MediaTypeRef:
+        """统一解析入口：画像优先，类型值兜底；避免调用方重复组合两个方法."""
+        return self.resolve_profile(content_profile) or self.resolve(value, content_profile)
+
+    def canonical_key(self, value: Any) -> str:
+        """把配置中的类型值归一为标准 key；无法识别时返回空串，不猜测."""
+        raw = value.value if isinstance(value, Enum) else value
+        text = str(raw or "").strip()
+        if not text:
+            return ""
+        if text in self._descriptors:
+            return text
+        alias = _CORE_ALIASES.get(text.lower(), "")
+        if alias:
+            return alias
+        lowered = text.lower()
+        for descriptor in self._descriptors.values():
+            if lowered in descriptor.match_values():
+                return descriptor.key
+        parsed = ProviderMediaType.from_value(text)
+        return "" if parsed == ProviderMediaType.UNKNOWN else parsed.value
+
+    def profile_key(self, content_profile: str | None) -> str:
+        """返回 content profile 对应的标准 key；default/未知返回空串."""
+        profile = str(content_profile or "").strip()
+        if not profile or profile == "default":
+            return ""
+        return self.canonical_key(profile)
+
     def all(self) -> tuple[MediaTypeDescriptor, ...]:
         return tuple(self._descriptors.values())
 
@@ -209,9 +246,12 @@ def normalize_media_type_input(
     value: str | None,
     content_profile: str | None = None,
 ) -> tuple[str | None, str]:
-    """归一化 API 入参中的展示类型别名，返回 (media_type, content_profile)."""
+    """归一化 API 入参中的展示类型别名，返回 (标准类型 key, content_profile)."""
     profile = str(content_profile or "").strip() or "default"
-    return value, profile
+    text = str(value or "").strip()
+    if not text:
+        return None, profile
+    return media_type_registry.canonical_key(text) or text, profile
 
 
 media_type_registry = MediaTypeRegistry()

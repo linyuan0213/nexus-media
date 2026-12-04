@@ -391,6 +391,12 @@ class MetadataGateway:
                 self._metrics["title_call"] += 1
             return info
 
+    def remap_season_episode(self, info: Any) -> Any:
+        """用当前媒体服务的 TMDB 数据对单条记录做季集重映射。"""
+        if info is not None and self._media is not None:
+            self._media._remap_season_episode(info)
+        return info
+
     def lookup(
         self,
         provider: str,
@@ -554,6 +560,7 @@ class MetadataGateway:
         content_profile: str | None = None,
         limit: int = 20,
         wait_timeout: float | None = None,
+        strict_provider: bool = False,
     ) -> list[dict[str, Any]]:
         ctx = context or MetadataContext(content_profile=content_profile or "default")
         return self._service.search(
@@ -565,6 +572,7 @@ class MetadataGateway:
             allow_private=ctx.allow_private,
             permissions=ctx.permission_set(),
             wait_timeout=wait_timeout,
+            strict_provider=strict_provider,
         )
 
     def list_providers(

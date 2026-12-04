@@ -13,6 +13,7 @@ from app.db.models import (
     RBACUserSite,
     SubscribeHistory,
     SubscribeMovies,
+    SubscribeTvEpisodeItem,
     SubscribeTvEpisodes,
     SubscribeTvs,
 )
@@ -33,9 +34,13 @@ class OwnedDataCleaner(BaseRepository):
             # 订阅剧集进度按父订阅 RSSID 关联，需先删（部分行 USER_ID 可能为空）
             tv_rssids = [row.ID for row in db.query(SubscribeTvs.ID).filter(SubscribeTvs.USER_ID == user_id).all()]
             if tv_rssids:
-                db.query(SubscribeTvEpisodes).filter(
-                    cast(SubscribeTvEpisodes.RSSID, Integer).in_([int(r) for r in tv_rssids])
-                ).delete(synchronize_session=False)
+                ids = [int(r) for r in tv_rssids]
+                db.query(SubscribeTvEpisodeItem).filter(cast(SubscribeTvEpisodeItem.RSSID, Integer).in_(ids)).delete(
+                    synchronize_session=False
+                )
+                db.query(SubscribeTvEpisodes).filter(cast(SubscribeTvEpisodes.RSSID, Integer).in_(ids)).delete(
+                    synchronize_session=False
+                )
             db.query(SubscribeMovies).filter(SubscribeMovies.USER_ID == user_id).delete()
             db.query(SubscribeTvs).filter(SubscribeTvs.USER_ID == user_id).delete()
             db.query(SubscribeHistory).filter(SubscribeHistory.USER_ID == user_id).delete()

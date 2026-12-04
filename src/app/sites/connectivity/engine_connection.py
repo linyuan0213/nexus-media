@@ -36,6 +36,8 @@ def test_html_connection(engine, site, user_config, base_url=None):
             site_key=browser_site_key({"domain": base_url or site.domain}, site.id),
             proxy_url=proxy_url,
             render_html=bool(user_config.get("browser_render")),
+            user_id=user_config.get("user_id"),
+            identity=user_config.get("_browser_identity"),
         )
         if user_config.get("chrome")
         else None

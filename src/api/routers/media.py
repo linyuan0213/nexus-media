@@ -92,7 +92,9 @@ class DownloadSubtitleRequest(BaseModel):
 
 
 class GetSeasonEpisodesRequest(BaseModel):
-    tmdbid: int
+    tmdbid: int | None = None
+    provider: str | None = None
+    external_id: str | None = None
     title: str | None = None
     year: str | None = None
     season: int | None = None
@@ -100,7 +102,9 @@ class GetSeasonEpisodesRequest(BaseModel):
 
 
 class GetTvSeasonListRequest(BaseModel):
-    tmdbid: str | int
+    tmdbid: str | int | None = None
+    provider: str | None = None
+    external_id: str | None = None
     title: str | None = None
 
 
@@ -118,6 +122,7 @@ class MetadataSearchRequest(BaseModel):
     content_profile: str = "default"
     limit: int = 20
     timeout_seconds: float | None = None
+    strict_provider: bool = False
 
 
 class IdentityMergeRequest(BaseModel):
@@ -256,6 +261,7 @@ class GetTransferHistoryRequest(BaseModel):
 
 class GetTransferStatisticsRequest(BaseModel):
     days: int | None = None
+    scope: str | None = None
 
 
 class HistoryIdsRequest(BaseModel):
@@ -425,13 +431,9 @@ def _record_detail_data(
         "overview": record.get("overview") or "",
         "type": media_type.value,
         "media_type_name": (
-            media_type_registry.resolve_profile(record.get("content_profile"))
-            or media_type_registry.resolve(media_type, record.get("content_profile"))
+            resolved_type := media_type_registry.resolve_for(media_type, record.get("content_profile"))
         ).display_name,
-        "media_kind": (
-            media_type_registry.resolve_profile(record.get("content_profile"))
-            or media_type_registry.resolve(media_type, record.get("content_profile"))
-        ).kind.value,
+        "media_kind": resolved_type.kind.value,
         "image": poster,
         "poster": poster,
         "background": backdrop,
@@ -475,8 +477,10 @@ def get_season_episodes(
     current_user=Depends(require_any_permission("library:view", "library:manage")),
     svc: MediaInfoService = Depends(get_media_info_service),
 ):
-    if not req.tmdbid:
-        return fail(msg="TMDBID为空")
+    provider = req.provider or ("tmdb" if req.tmdbid else "")
+    external_id = str(req.external_id or req.tmdbid or "")
+    if not external_id:
+        return fail(msg="媒体标识为空")
     season = 1 if req.season is None else req.season
     result = svc.get_season_episodes(
         tmdbid=req.tmdbid,
@@ -484,6 +488,8 @@ def get_season_episodes(
         year=req.year,
         season=season,
         content_profile=req.content_profile,
+        provider=provider,
+        external_id=external_id,
     )
     return success(data=result.episodes)
 
@@ -494,7 +500,12 @@ def get_tvseason_list(
     current_user=Depends(require_any_permission("library:view", "library:manage")),
     svc: MediaInfoService = Depends(get_media_info_service),
 ):
-    seasons = svc.get_tvseason_list(tmdbid=req.tmdbid, title=req.title)
+    seasons = svc.get_tvseason_list(
+        tmdbid=req.tmdbid,
+        title=req.title,
+        provider=req.provider,
+        external_id=req.external_id,
+    )
     return success(data=seasons)
 
 
@@ -757,8 +768,7 @@ def get_downloaded(
                     "tmdbid": item.TMDBID,
                     "title": item.TITLE,
                     "type": (
-                        resolved := media_type_registry.resolve_profile(getattr(item, "CONTENT_PROFILE", None))
-                        or media_type_registry.resolve(item.TYPE, getattr(item, "CONTENT_PROFILE", None))
+                        resolved := media_type_registry.resolve_for(item.TYPE, getattr(item, "CONTENT_PROFILE", None))
                     ).content_type.value,
                     "media_type": resolved.display_name,
                     "media_type_key": resolved.key,
@@ -770,6 +780,9 @@ def get_downloaded(
                     "overview": item.TORRENT,
                     "enclosure": item.ENCLOSURE,
                     "season_episode": item.SE or "",
+                    "season_number": getattr(item, "SEASON_NUMBER", None),
+                    "episode_number": getattr(item, "EPISODE_NUMBER", None),
+                    "episode_end": getattr(item, "EPISODE_END", None),
                     "date": item.DATE,
                     "site": item.SITE,
                     "content_profile": getattr(item, "CONTENT_PROFILE", "") or "",
@@ -893,7 +906,7 @@ def get_search_result(
     session_id = req.get("session_id") or TokenCache.get(f"search_session:{current_user.user_id}")
     search_results = svc.get_search_results(session_id, user_id=current_user.user_id)
     result = result_svc.group_search_results(search_results)
-    return success(data={"total": result.total, "result": result.result})
+    return success(data={"total": result.total, "items": result.items or []})
 
 
 @router.post("/transfer/history", response_model=CommonResponse, summary="获取转移历史")
@@ -922,7 +935,10 @@ def get_transfer_statistics(
     current_user=Depends(require_any_permission("transfer:view", "library:manage")),
     svc: TransferHistoryService = Depends(get_transfer_history_service),
 ):
-    result = svc.get_transfer_statistics(days=req.days if req.days is not None else 90)
+    result = svc.get_transfer_statistics(
+        days=req.days if req.days is not None else 90,
+        scope=req.scope or "lifecycle",
+    )
     return success(data=result)
 
 
@@ -1429,6 +1445,7 @@ def metadata_search(
         content_profile=content_profile,
         limit=req.limit,
         wait_timeout=req.timeout_seconds,
+        strict_provider=req.strict_provider,
     )
     return success(data=svc.enrich_search_hits(hits))
 

@@ -5,9 +5,13 @@
   "version": "2.0.0",
   "author": "linyuan0213",
   "author_url": "https://github.com/linyuan0213",
-  "description": "同步豆瓣在看、想看、看过记录，自动添加订阅或搜索下载。",
+  "description": "同步豆瓣在看、想看、看过记录，并自动添加订阅。",
   "category": "media",
-  "tags": ["豆瓣", "同步", "订阅"],
+  "tags": [
+    "豆瓣",
+    "同步",
+    "订阅"
+  ],
   "icon": "lucide:film",
   "color": "#05B711",
   "min_app_version": "3.0.0",
@@ -51,11 +55,28 @@
         },
         {
           "key": "types",
-          "type": "input",
+          "type": "multi_select",
           "label": "同步内容",
-          "default": "",
-          "placeholder": "do,wish,collect",
-          "help": "do 在看，wish 想看，collect 看过，用英文逗号分隔"
+          "default": [
+            "do",
+            "wish",
+            "collect"
+          ],
+          "options": [
+            {
+              "label": "在看",
+              "value": "do"
+            },
+            {
+              "label": "想看",
+              "value": "wish"
+            },
+            {
+              "label": "看过",
+              "value": "collect"
+            }
+          ],
+          "help": "可多选。在看 do、想看 wish、看过 collect"
         },
         {
           "key": "sync_type",
@@ -63,8 +84,14 @@
           "label": "同步方式",
           "default": "0",
           "options": [
-            {"label": "全量同步", "value": "0"},
-            {"label": "近期动态", "value": "1"}
+            {
+              "label": "全量同步",
+              "value": "0"
+            },
+            {
+              "label": "近期动态",
+              "value": "1"
+            }
           ],
           "help": "全量同步（同步所有数据）、近期动态（同步近期10条动态）"
         },
@@ -74,7 +101,11 @@
           "label": "全量同步范围（天）",
           "default": 30,
           "placeholder": "30",
-          "help": "同步多少天内的记录，0 表示同步全部"
+          "help": "全量同步时，仅同步多少天内发布的记录；0 表示全部",
+          "show_if": {
+            "key": "sync_type",
+            "value": "0"
+          }
         },
         {
           "key": "interval",
@@ -82,7 +113,23 @@
           "label": "全量同步间隔（小时）",
           "default": 6,
           "placeholder": "6",
-          "help": "间隔多久同步一次，为避免被豆瓣封禁IP，应尽可能拉长间隔"
+          "help": "间隔多久同步一次，为避免被豆瓣封禁IP，应尽可能拉长间隔",
+          "show_if": {
+            "key": "sync_type",
+            "value": "0"
+          }
+        },
+        {
+          "key": "recent_days",
+          "type": "number",
+          "label": "近期动态范围（天）",
+          "default": 7,
+          "placeholder": "7",
+          "help": "近期动态模式只同步最近多少天内发布的记录，避免带出很久以前的条目",
+          "show_if": {
+            "key": "sync_type",
+            "value": "1"
+          }
         },
         {
           "key": "rss_interval",
@@ -90,7 +137,11 @@
           "label": "近期动态同步间隔（秒）",
           "default": 300,
           "placeholder": "300",
-          "help": "最小300秒，可设置较小间隔同步近期动态"
+          "help": "最小300秒，可设置较小间隔同步近期动态",
+          "show_if": {
+            "key": "sync_type",
+            "value": "1"
+          }
         },
         {
           "key": "cookie",
@@ -101,18 +152,36 @@
           "help": "受豆瓣限制，部分电影需要配置Cookie才能同步"
         },
         {
-          "key": "auto_search",
-          "type": "switch",
-          "label": "自动搜索下载",
-          "default": false,
-          "help": "开启后豆瓣同步的数据会自动进行站点聚合搜索下载"
-        },
-        {
           "key": "auto_rss",
           "type": "switch",
           "label": "自动添加订阅",
           "default": false,
           "help": "开启后未下载完整的将加入订阅"
+        },
+        {
+          "key": "post_subscribe_status",
+          "type": "select",
+          "label": "订阅后豆瓣状态",
+          "default": "auto",
+          "options": [
+            {
+              "label": "自动（剧集在看，电影看过）",
+              "value": "auto"
+            },
+            {
+              "label": "在看",
+              "value": "do"
+            },
+            {
+              "label": "看过",
+              "value": "collect"
+            },
+            {
+              "label": "不修改",
+              "value": "none"
+            }
+          ],
+          "help": "订阅成功后同步修改豆瓣状态；需要有效 Cookie"
         }
       ]
     },

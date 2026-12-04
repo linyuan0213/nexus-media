@@ -251,15 +251,15 @@ class SiteService:
     # ------------------------------------------------------------------
     # 连通性测试
     # ------------------------------------------------------------------
-    def test_site(self, site_id: int | str) -> SiteTestResultDTO:
-        return SiteConnectivityService.test(self._site_resolver, site_id)
+    def test_site(self, site_id: int | str, user_id: int | None = None) -> SiteTestResultDTO:
+        return SiteConnectivityService.test(self._site_resolver, site_id, user_id=user_id)
 
-    def test_sites_batch(self, site_ids: list[str] | None) -> list[dict[str, Any]]:
+    def test_sites_batch(self, site_ids: list[str] | None, user_id: int | None = None) -> list[dict[str, Any]]:
         """批量测试站点连通性。
 
         并发执行，返回每个站点的 {id, flag, msg, times}。不抛异常，单点失败不影响其他站点。
         """
-        return SiteConnectivityService.test_batch(self._site_resolver, site_ids)
+        return SiteConnectivityService.test_batch(self._site_resolver, site_ids, user_id=user_id)
 
     # ------------------------------------------------------------------
     # 验证码

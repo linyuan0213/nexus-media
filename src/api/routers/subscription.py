@@ -22,6 +22,7 @@ from app.core.error_codes import ErrorCode
 from app.domain.entities.custom_rss import custom_rss_id
 from app.domain.media_type_utils import ProviderMediaTypeMapper
 from app.domain.media_types import ProviderMediaType, media_type_registry, normalize_media_type_input
+from app.domain.season import season_number
 from app.infrastructure.system_config import SystemConfig
 from app.media import meta_info
 from app.schemas.auth import UserContext
@@ -57,7 +58,7 @@ class EmptyRequest(BaseModel):
 class AddRssMediaRequest(BaseModel):
     name: str | None = None
     year: str | None = None
-    season: str | None = None
+    season: int | str | None = None
     type: str | None = None
     page: str | None = None
     rssid: int | None = None
@@ -111,7 +112,7 @@ class RemoveRssMediaRequest(BaseModel):
     name: str | None = None
     type: str | None = None
     year: str | None = None
-    season: str | None = None
+    season: int | str | None = None
     rssid: int | None = None
     anchor_provider: str | None = None
     anchor_external_id: str | None = None
@@ -244,23 +245,6 @@ def _build_update_kwargs(req: AddRssMediaRequest) -> dict:
     }
 
 
-def _normalize_season(season) -> str | None:
-    """将季号统一为数据库存储格式 "S01"。
-
-    前端传入的季号为纯数字（如 "1"、2），而数据库 SEASON 字段存储为 "S01"。
-    """
-    if season is None:
-        return None
-    s = str(season).strip()
-    if not s:
-        return None
-    if s.upper().startswith("S"):
-        return s.upper()
-    if s.isdigit():
-        return f"S{int(s):02d}"
-    return s
-
-
 def _invoke_for_seasons(
     season,
     kwargs: dict,
@@ -275,7 +259,7 @@ def _invoke_for_seasons(
     if isinstance(season, list):
         codes: list[int] = []
         for sea in season:
-            kwargs["season"] = _normalize_season(sea) or sea
+            kwargs["season"] = season_number(sea)
             kwargs.pop("total_ep", None)
             kwargs.pop("current_ep", None)
             code, msg, media_info = invoke(**kwargs)
@@ -286,7 +270,7 @@ def _invoke_for_seasons(
             return 9, "订阅已存在", media_info
         return 0, "添加订阅成功", media_info
     else:
-        kwargs["season"] = season
+        kwargs["season"] = season_number(season)
         if total_ep is not None:
             kwargs["total_ep"] = total_ep
         if current_ep is not None:
@@ -502,7 +486,7 @@ def remove_rss_media(
             mtype,
             req.anchor_provider,
             req.anchor_external_id,
-            season=_normalize_season(req.season),
+            season=season_number(req.season),
             user=user,
         )
     deleted = 0
@@ -530,7 +514,7 @@ def remove_rss_media(
             svc.cancel_subscribe(
                 mtype=ProviderMediaType.SERIES,
                 title=name or "",
-                season=_normalize_season(req.season),
+                season=season_number(req.season),
                 rssid=rssid,
                 tmdbid=None,
                 user=user,
@@ -745,7 +729,7 @@ def get_tv_subscribed_seasons(
     return success(data={"seasons": seasons})
 
 
-@router.post("/history/clear", response_model=CommonResponse, summary="清空 RSS 历史")
+@router.post("/history/clear", response_model=CommonResponse, summary="清空当前用户订阅历史")
 def truncate_rsshistory(
     req: EmptyRequest = EmptyRequest(),
     user: UserContext = Depends(require_permission("subscription:manage")),

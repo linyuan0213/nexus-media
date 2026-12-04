@@ -286,8 +286,9 @@ def mediainfo_dict(media_info):
         tmdb_se_link = f"{tmdb_link}/season/{media_info.get_season_seq()}"
         if media_info.get_episode_string():
             tmdb_se_link = f"{tmdb_se_link}/episode/{media_info.get_episode_seq()}"
-    resolved_type = media_type_registry.resolve_profile(getattr(media_info, "content_profile", None)) or (
-        media_type_registry.resolve(getattr(media_info, "media_type_key", None) or media_info.type)
+    resolved_type = media_type_registry.resolve_for(
+        getattr(media_info, "media_type_key", None) or media_info.type,
+        getattr(media_info, "content_profile", None),
     )
     return {
         "type": media_info.type.value if media_info.type else "",

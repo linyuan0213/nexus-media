@@ -4,13 +4,13 @@
 Web 特有逻辑（默认订阅站点、tmdbid 直达）在此收敛，orchestrator 保持通用。
 """
 
-from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import Any
 
 import log
 from app.domain.enums import SearchType
-from app.domain.media_types import ProviderMediaType
+from app.domain.media_types import CORE_CONTENT_PROFILES, ProviderMediaType
+from app.infrastructure.thread import ThreadExecutor
 from app.media import meta_info
 from app.media.metadata.gateway import MetadataContext
 from app.services.search_context import SearchContext
@@ -21,12 +21,16 @@ from app.services.subscribe.default_settings import get_default_setting
 # 锚点元数据只是资源搜索的辅助信息；外部源不可用时必须尽快回退关键词，
 # 不能因为一次详情抓取把整次搜索拖在 0%。
 ANCHOR_RESOLVE_TIMEOUT = 15.0
-CONTENT_ID_ANCHOR_TIMEOUT = 45.0
+CONTENT_ID_ANCHOR_TIMEOUT = 20.0
+
+
+def needs_local_profile_target(profile: str | None) -> bool:
+    return bool(profile and profile.strip() not in CORE_CONTENT_PROFILES)
 
 
 def _resolve_anchor_with_timeout(fn, *args, timeout: float = ANCHOR_RESOLVE_TIMEOUT, **kwargs):
     """在独立线程内解析锚点，超时/异常一律返回 None 交给调用方回退."""
-    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="anchor_resolve")
+    executor = ThreadExecutor.named("anchor_resolve", max_workers=1)
     future = executor.submit(fn, *args, **kwargs)
     try:
         return future.result(timeout=timeout)
@@ -36,8 +40,6 @@ def _resolve_anchor_with_timeout(fn, *args, timeout: float = ANCHOR_RESOLVE_TIME
     except Exception as exc:  # noqa: BLE001 - 元数据失败不应中断资源搜索
         log.warn(f"[Orchestrator]锚点元数据解析失败: {exc}")
         return None
-    finally:
-        executor.shutdown(wait=False, cancel_futures=True)
 
 
 def make_web_search_fn(orchestrator: SearchOrchestrator, system_config: Any):
@@ -143,7 +145,7 @@ def make_web_search_fn(orchestrator: SearchOrchestrator, system_config: Any):
                 for key in ("anchor_provider", "anchor_external_id", "identity_id", "metadata_ref"):
                     filter_args.pop(key, None)
 
-        if match_media is None and profile and profile != "default":
+        if match_media is None and needs_local_profile_target(profile):
             # 无 TMDB ID 的来源仍需一个本地匹配目标；content_id 未知类型时不硬编码电影。
             match_media = meta_info(title=content, mtype=lookup_type)
             match_media.content_profile = profile

@@ -15,6 +15,7 @@ from .pythunder import PyThunder, sanitize_error_text
 
 class Thunder(_IDownloadClient):
     client_id = "thunder"
+    color = "#FFC20E"
     client_type = "thunder"
     client_name = "迅雷"
     supports_pt = False  # 迅雷不支持 PT 私有站点种子
@@ -92,7 +93,7 @@ class Thunder(_IDownloadClient):
         try:
             device_id = self._client.get_device_id()
             return bool(device_id)
-        except (InfrastructureError, NetworkError):
+        except InfrastructureError, NetworkError:
             raise
         except Exception as e:
             log.error(f"[{self.client_name}]连接测试失败: {e!s}")
@@ -119,7 +120,7 @@ class Thunder(_IDownloadClient):
                 if torrent:
                     torrent_list.append(torrent)
             return torrent_list, False
-        except (InfrastructureError, NetworkError):
+        except InfrastructureError, NetworkError:
             raise
         except Exception as e:
             log.error(f"[{self.client_name}]获取任务列表失败: {e!s}")
@@ -187,7 +188,7 @@ class Thunder(_IDownloadClient):
                 }
                 for f in torrent_info["files"]
             ]
-        except (InfrastructureError, NetworkError):
+        except InfrastructureError, NetworkError:
             raise
         except Exception as e:
             log.error(f"[{self.client_name}]获取文件列表失败: {e!s}")
@@ -226,7 +227,7 @@ class Thunder(_IDownloadClient):
                 log.info(f"[{self.client_name}]任务 {tid} 已拆包重建为 {new_tid}，选中文件: {file_indices}")
                 return True
             return False
-        except (InfrastructureError, NetworkError):
+        except InfrastructureError, NetworkError:
             raise
         except Exception as e:
             log.error(f"[{self.client_name}]设置文件选择失败: {e!s}")
@@ -463,7 +464,7 @@ class Thunder(_IDownloadClient):
                 if not result:
                     success = False
             return success
-        except (InfrastructureError, NetworkError):
+        except InfrastructureError, NetworkError:
             raise
         except Exception as e:
             log.error(f"[{self.client_name}]启动任务失败: {e!s}")
@@ -484,7 +485,7 @@ class Thunder(_IDownloadClient):
                 if not result:
                     success = False
             return success
-        except (InfrastructureError, NetworkError):
+        except InfrastructureError, NetworkError:
             raise
         except Exception as e:
             log.error(f"[{self.client_name}]暂停任务失败: {e!s}")
@@ -505,7 +506,7 @@ class Thunder(_IDownloadClient):
                 if not result:
                     success = False
             return success
-        except (InfrastructureError, NetworkError):
+        except InfrastructureError, NetworkError:
             raise
         except Exception as e:
             log.error(f"[{self.client_name}]删除任务失败: {e!s}")
@@ -585,13 +586,13 @@ class Thunder(_IDownloadClient):
             speed_str = params.get("speed", "0")
             try:
                 torrent.download_speed = int(float(speed_str))
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 torrent.download_speed = 0
 
             torrent.upload_speed = 0
             torrent.save_path = params.get("parent_folder_path", "")
             return torrent
-        except (InfrastructureError, NetworkError):
+        except InfrastructureError, NetworkError:
             raise
         except Exception as e:
             log.error(f"[{self.client_name}]转换任务信息失败: {e!s}")

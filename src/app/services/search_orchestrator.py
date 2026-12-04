@@ -6,7 +6,6 @@
 """
 
 import re
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import Any
 
@@ -23,6 +22,7 @@ from app.events.bus import EventBus
 from app.events.constants import SEARCH_START
 from app.events.payloads import SearchStartPayload
 from app.infrastructure.progress import CompositeProgressGroup, ProgressTracker
+from app.infrastructure.thread import ThreadExecutor
 from app.media import meta_info
 from app.media.image_resolver import DEFAULT_TMDB_IMAGE
 from app.media.metadata.gateway import MetadataContext, MetadataGateway
@@ -30,6 +30,7 @@ from app.media.service import MediaService
 from app.message import Message
 from app.services.downloader_core import DownloaderCore as Downloader
 from app.services.search_context import SearchContext
+from app.services.search_result_normalizer import normalize_search_result
 from app.services.search_service import SearchQueryBuilder, SearchResultDeduplicator, SearchResultProcessor
 from app.utils import StringUtils
 
@@ -106,6 +107,41 @@ class SearchOrchestrator:
         """确保搜索任务任何退出路径都会关闭进度，前端不会停在 0%."""
         self._progress.end(f"search:{session_id or 'web'}")
 
+    def _publish_search_target(self, ctx: SearchContext, progress_key: str) -> None:
+        """把后端已解析的 match_media 作为唯一搜索目标下发。"""
+        media = ctx.match_media
+        if not media:
+            return
+        mtype = getattr(media, "type", None)
+        provider = str(
+            getattr(media, "anchor_provider", None)
+            or getattr(media, "provider", None)
+            or ("tmdb" if getattr(media, "tmdb_id", None) else "")
+        )
+        external = str(getattr(media, "anchor_external_id", None) or getattr(media, "tmdb_id", None) or "")
+        poster = ""
+        try:
+            poster = media.get_poster_image() or ""
+        except Exception:
+            poster = str(getattr(media, "poster_path", "") or "")
+        # 展示标题不带年份，年份由 target.year 单独渲染，避免前端重复追加。
+        title = str(getattr(media, "title", "") or getattr(media, "cn_name", "") or getattr(media, "en_name", "") or "")
+        target = {
+            "title": title,
+            "year": str(getattr(media, "year", "") or ""),
+            "poster": poster,
+            "image": poster,
+            "type": getattr(mtype, "value", mtype) or "",
+            "media_type": getattr(mtype, "value", mtype) or "",
+            "tmdb_id": str(getattr(media, "tmdb_id", "") or ""),
+            "provider": provider,
+            "anchor_provider": provider,
+            "anchor_external_id": external,
+            "metadata_ref": f"{provider}:{external}" if provider and external else "",
+            "content_profile": str(getattr(media, "content_profile", "") or ""),
+        }
+        self._progress.set_extra(progress_key, target=target)
+
     @staticmethod
     def _apply_site_tier(media_list: list, filter_args: dict | None) -> list:
         """默认站点 tier：整体抬升 site_order，保证不被更高全局优先级的补充站点压过."""
@@ -141,7 +177,8 @@ class SearchOrchestrator:
             self._progress.end(progress_key)
             return None, ctx.no_exists or {}, 0, 0
 
-        # 2. 并发搜索
+        # 2. 匹配结果写入进度上下文，前端只消费后端 target，不自行猜媒体。
+        self._publish_search_target(ctx, progress_key)
         media_list = self._execute_searches(ctx, search_names, max_workers, filter_args)
 
         # 3. 去重
@@ -272,7 +309,7 @@ class SearchOrchestrator:
             rating = max(ratings.values())
         try:
             info.vote_average = round(float(rating or 0), 1)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             info.vote_average = 0.0
         info.anchor_provider = anchor_provider
         info.anchor_external_id = str(anchor_external_id)
@@ -624,8 +661,19 @@ class SearchOrchestrator:
     def _filter_downloaded(self, media_list: list) -> list:
         filtered = []
         for media_item in media_list:
-            if media_item.tmdb_id:
-                season_episode = media_item.get_season_episode_string()
+            season_episode = media_item.get_season_episode_string()
+            ref = media_item.get_media_ref()
+            if ref is not None and ref.provider != "tmdb":
+                is_done = getattr(self._download_repo, "is_completed_by_identity", None)
+                if is_done and is_done(
+                    identity_id=getattr(media_item, "identity_id", None),
+                    anchor_provider=ref.provider,
+                    anchor_external_id=ref.external_id,
+                    season_episode=season_episode,
+                ):
+                    log.info(f"[Orchestrator]{media_item.title} {season_episode} 已下载，跳过")
+                    continue
+            elif media_item.tmdb_id:
                 if self._download_repo.is_completed_by_tmdb(media_item.tmdb_id, season_episode):
                     log.info(f"[Orchestrator]{media_item.title} {season_episode} 已下载，跳过")
                     continue
@@ -642,6 +690,20 @@ class SearchOrchestrator:
             overview = match_media.overview
             vote = match_media.vote_average
             for mi in media_list:
+                # 识别/合并阶段可能丢失种子解析属性；用原始种子名补回，避免结果筛选全部显示未知。
+                if mi.org_string and not (
+                    mi.resource_pix and mi.resource_type and mi.resource_team and mi.video_encode
+                ):
+                    parsed = meta_info(title=mi.org_string)
+                    for attr in (
+                        "resource_pix",
+                        "resource_type",
+                        "resource_effect",
+                        "resource_team",
+                        "video_encode",
+                    ):
+                        if not getattr(mi, attr, None):
+                            setattr(mi, attr, getattr(parsed, attr, None))
                 current_poster = mi.get_poster_image()
                 if poster_url and (not current_poster or str(current_poster) == DEFAULT_TMDB_IMAGE):
                     mi.poster_path = poster_url
@@ -666,13 +728,15 @@ class SearchOrchestrator:
                 if not getattr(mi, "tmdb_id", None) and match_media.tmdb_id:
                     mi.tmdb_id = match_media.tmdb_id
 
+        for mi in media_list:
+            normalize_search_result(mi)
         self._persist_results(ctx, media_list)
 
     def _hydrate_with_timeout(self, match_media, timeout: float = 5.0) -> None:
         """海报补全是有界增强，不能阻塞搜索入库；超时先返回已有数据."""
         if self._metadata is None:
             return
-        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="search_hydrate")
+        executor = ThreadExecutor.named("search_hydrate", max_workers=1)
 
         def _hydrate():
             with background_engine_context():
@@ -685,8 +749,7 @@ class SearchOrchestrator:
             log.warn(f"[Orchestrator]海报补全超时 {timeout:.0f}s，先返回搜索结果")
         except Exception as exc:  # noqa: BLE001
             log.warn(f"[Orchestrator]海报补全失败: {exc}")
-        finally:
-            executor.shutdown(wait=False, cancel_futures=True)
+        # 共享有界池，不在每次请求创建/关闭线程
 
     def _persist_results(self, ctx: SearchContext, media_list: list):
         # session_id 已经是天然隔离键，不能再使用全局锁；并发会话各自写自己的 session。
@@ -726,8 +789,5 @@ class SearchOrchestrator:
     @staticmethod
     @contextmanager
     def _search_executor(max_workers=8):
-        executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="search_orch")
-        try:
-            yield executor
-        finally:
-            executor.shutdown(wait=False)
+        executor = ThreadExecutor.named("search_orch", max_workers=max_workers)
+        yield executor

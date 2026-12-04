@@ -13,6 +13,7 @@ from app.domain.entities.rss import SubscribeState
 from app.domain.enums import SystemConfigKey
 from app.domain.lifecycle import LifecycleStatus
 from app.domain.media_types import ProviderMediaType
+from app.domain.season import season_number
 from app.media import MediaInfo
 from app.services.lifecycle_service import LifecycleProjector
 from app.services.subscribe.management.add_service import SubscribeAddService
@@ -30,14 +31,6 @@ _ALIAS_MAP_CACHE: dict[str, tuple[float, dict[str, int]]] = {}
 def _norm_title(value) -> str:
     """标题归一化：去空白/常见标点并小写，便于别名比对."""
     return re.sub(r"""[\s~～\-—–:：·・,，.。!！?？'"“”()（）\[\]【】]""", "", str(value or "")).lower()
-
-
-def _parse_season_number(value) -> int:
-    """兼容 SEASON 存 "S02"/"Season 2"/2 等格式."""
-    if isinstance(value, int):
-        return value
-    match = re.search(r"\d+", str(value or ""))
-    return int(match.group()) if match else 1
 
 
 class SubscribeService:
@@ -89,6 +82,7 @@ class SubscribeService:
             self._system_config,
             self._web_utils,
             metadata_gateway=metadata_gateway,
+            tv_episode_repo=self._tv_episode_repo,
         )
         self._add_svc = SubscribeAddService(
             self._movie_repo,
@@ -118,6 +112,7 @@ class SubscribeService:
             self._sites,
             self._indexer_service,
             user_repo,
+            transfer_history_manager=self._transfer_history_manager,
             metadata_gateway=metadata_gateway,
         )
         self._refresh_svc = SubscribeRefreshService(
@@ -217,6 +212,15 @@ class SubscribeService:
             return False
         return dt < cutoff
 
+    def _has_active_download(self, identity_id: str | None) -> bool:
+        """有活跃下载时不能用旧转移账本提前定稿订阅."""
+        if not self._download_repo or not identity_id:
+            return False
+        try:
+            return bool(self._download_repo.get_active_download_states({str(identity_id)}))
+        except Exception:  # noqa: BLE001
+            return False
+
     def reconcile_pending_transfers(self, timeout_minutes: int = 180, now=None) -> None:
         """清理“待转移”订阅：已入库则定稿；超时未入库则重开重试，避免永久滞留。
 
@@ -226,7 +230,7 @@ class SubscribeService:
         cutoff = now - datetime.timedelta(minutes=max(int(timeout_minutes), 1))
         for tv in self._tv_repo.get_all(state=SubscribeState.COMPLETED.value) or []:
             try:
-                season = _parse_season_number(getattr(tv, "season", 1))
+                season = season_number(getattr(tv, "season", 1)) or 1
                 total = int(getattr(tv, "total", 0) or 0)
                 tv_profile = str(getattr(tv, "content_profile", "") or "").strip()
                 tv_mtype = ProviderMediaType.ANIME if tv_profile == "anime" else ProviderMediaType.SERIES
@@ -242,6 +246,8 @@ class SubscribeService:
                 media.anchor_provider = tv_provider
                 media.anchor_external_id = tv_external
                 media.keyword = getattr(tv, "keyword", None)
+                if self._has_active_download(getattr(tv, "identity_id", None)):
+                    continue
                 if self.media_exists(media, total_ep={season: total}):
                     self.finalize_tv_by_rssid(tv.id, tv_mtype)
                 elif self._pending_stale(getattr(tv, "tmdb_id", ""), cutoff):
@@ -273,6 +279,8 @@ class SubscribeService:
                 )
                 pair = (provider or "", external or "")
                 over_edition = bool(getattr(mv, "over_edition", False))
+                if self._has_active_download(getattr(mv, "identity_id", None)):
+                    continue
                 # 转移成功即入库；洗版订阅不能因旧转移历史被立即定稿。
                 if not over_edition and (pair in transferred or (pair[1] and pair[1] in transferred_external)):
                     self.finalize_movie_by_rssid(mv.id)
@@ -406,7 +414,7 @@ class SubscribeService:
             if not identity_id:
                 continue
             media_type = str(row.get("type") or "")
-            season = _parse_season_number(row.get("season")) if media_type in {"tv", "anime"} else 0
+            season = (season_number(row.get("season")) or 0) if media_type in {"tv", "anime"} else 0
             projector.record_subscription_outcome(
                 identity_id=identity_id,
                 series_key=row.get("series_key"),
@@ -456,17 +464,17 @@ class SubscribeService:
         subs = self.get_subscribe_movies() if mtype == ProviderMediaType.MOVIE else self.get_subscribe_tvs()
         for rid, info in (subs or {}).items():
             tmdbid = (info or {}).get("tmdbid")
-            if not tmdbid or not str(tmdbid).isdigit():
-                continue
-            try:
-                names = (
-                    self._metadata_gateway.all_names("tmdb", int(tmdbid), mtype)
-                    if self._metadata_gateway is not None
-                    else []
-                )
-            except Exception as e:  # noqa: BLE001
-                log.debug(f"[Subscribe]获取 TMDB 别名失败 {tmdbid}: {e!s}")
-                continue
+            names: list[str] = []
+            # 名称字段对所有画像都可用；TMDB 额外补齐译名/别名。
+            for field in ("name", "keyword", "org_string"):
+                value = str((info or {}).get(field) or "").strip()
+                if value:
+                    names.append(value)
+            if tmdbid and str(tmdbid).isdigit() and self._metadata_gateway is not None:
+                try:
+                    names.extend(self._metadata_gateway.all_names("tmdb", int(tmdbid), mtype))
+                except Exception as e:  # noqa: BLE001
+                    log.debug(f"[Subscribe]获取 TMDB 别名失败 {tmdbid}: {e!s}")
             for name in names:
                 key = _norm_title(name)
                 if key:

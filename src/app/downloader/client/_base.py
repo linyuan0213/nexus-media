@@ -354,13 +354,20 @@ class _IDownloadClient(metaclass=_DownloadClientMeta):
             "category": ", ".join(c) if (c := getattr(torrent, "category", [])) else "",
         }
 
+    @staticmethod
+    def _format_rate(value: float) -> str:
+        text = StringUtils.str_filesize(value)
+        if not text:
+            return "0B/s"
+        return f"{text}/s" if text.endswith("B") else f"{text}B/s"
+
     def _format_speed(self, torrent: Torrent) -> str:
-        dl = StringUtils.str_filesize(torrent.download_speed)
-        ul = StringUtils.str_filesize(torrent.upload_speed)
+        dl = self._format_rate(torrent.download_speed)
+        ul = self._format_rate(torrent.upload_speed)
         if torrent.progress * 100 >= 100:
-            return f"{chr(8595)}{dl}B/s {chr(8593)}{ul}B/s"
+            return f"{chr(8595)}{dl} {chr(8593)}{ul}"
         eta = StringUtils.str_timelong(torrent.eta)
-        return f"{chr(8595)}{dl}B/s {chr(8593)}{ul}B/s {eta}"
+        return f"{chr(8595)}{dl} {chr(8593)}{ul} {eta}"
 
     def get_transfer_statistics(self) -> dict | None:
         """获取下载器实时速率与速度上限；不支持或离线时返回 None"""

@@ -118,9 +118,19 @@ def _check_task_rss(service, taskid: int | None, event_bus: EventBus | None = No
                             f"{media_info.get_season_episode_string()} 匹配成功"
                         )
                         if not media_info.provider_data and getattr(service, "metadata_gateway", None):
-                            media_info.set_provider_data(
-                                service.metadata_gateway.details("tmdb", media_info.tmdb_id, media_type=media_info.type)
-                            )
+                            ref = media_info.get_media_ref()
+                            if ref is not None:
+                                media_info.set_provider_data(
+                                    service.metadata_gateway.details(
+                                        ref.provider, ref.external_id, media_type=media_info.type
+                                    )
+                                )
+                            elif media_info.tmdb_id:
+                                media_info.set_provider_data(
+                                    service.metadata_gateway.details(
+                                        "tmdb", media_info.tmdb_id, media_type=media_info.type
+                                    )
+                                )
                         if media_info.type != ProviderMediaType.MOVIE:
                             service.config_repo.insert_userrss_mediainfos(taskid, media_info)
                     else:
@@ -157,7 +167,7 @@ def _check_task_rss(service, taskid: int | None, event_bus: EventBus | None = No
                     res_num = res_num + 1
             else:
                 continue
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception as e:
             ExceptionUtils.exception_traceback(e, "处理RSS任务时发生错误")
@@ -240,7 +250,7 @@ def _parse_userrss_result(service, taskinfo: dict[str, Any]) -> list[dict[str, A
             continue
         try:
             JsonUtils.loads(rss_parser.get("format"))
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception as e:
             ExceptionUtils.exception_traceback(e, f"任务 {task_name} 配置解析器 {parser_name} JSON格式错误")
@@ -251,7 +261,7 @@ def _parse_userrss_result(service, taskinfo: dict[str, Any]) -> list[dict[str, A
             _dict = {"TMDBKEY": settings.get("app").get("rmt_tmdbkey")}
             try:
                 param_url = rss_parser.get("params").format(**_dict)
-            except (ServiceError, RepositoryError):
+            except ServiceError, RepositoryError:
                 raise
             except Exception as e:
                 ExceptionUtils.exception_traceback(e, f"任务 {task_name} 配置解析器 {parser_name} 附加参数不合法")
@@ -267,7 +277,7 @@ def _parse_userrss_result(service, taskinfo: dict[str, Any]) -> list[dict[str, A
                 config=HttpClientConfig(proxy_url=proxy_url),
                 rate_limiter=rate_limiter_engine,
             ).get(rss_url)
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception as e2:
             ExceptionUtils.exception_traceback(e2, f"请求RSS地址 {rss_url} 失败")
@@ -275,7 +285,7 @@ def _parse_userrss_result(service, taskinfo: dict[str, Any]) -> list[dict[str, A
         try:
             items = RssParserEngine.parse_items(rss_parser, ret.text, i + 1)
             rss_result.extend(items)
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception as err:
             ExceptionUtils.exception_traceback(err, f"任务 {task_name} RSS报文解析失败")

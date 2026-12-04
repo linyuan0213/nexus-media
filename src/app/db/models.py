@@ -18,7 +18,6 @@
 - plugin.py: 插件历史和识别黑名单
 - media_sync.py: 媒体同步模型
 - search.py: 搜索结果模型
-- sync.py: 同步历史模型
 - system.py: 系统字典模型
 """
 
@@ -60,14 +59,12 @@ from app.db.models import (
     SITESTATISTICSHISTORY,
     SITEUSERINFOSTATS,
     SITEUSERSEEDINGINFO,
-    # 同步
-    SYNCHISTORY,
     # 系统
     SYSTEMDICT,
     TORRENTREMOVETASK,
+    TRANSFEREVENT,
     # 转移
-    TRANSFERBLACKLIST,
-    TRANSFERHISTORY,
+    TRANSFERLEDGER,
     TRANSFERUNKNOWN,
     USERRSSTASKHISTORY,
     # 基础
@@ -80,6 +77,7 @@ from app.db.models import (
     SubscribeHistory,
     SubscribeMovies,
     SubscribeTorrents,
+    SubscribeTvEpisodeItem,
     SubscribeTvEpisodes,
     SubscribeTvs,
 )
@@ -114,6 +112,7 @@ __all__ = [
     "SubscribeMovies",
     "SubscribeTorrents",
     "SubscribeTvs",
+    "SubscribeTvEpisodeItem",
     "SubscribeTvEpisodes",
     # 刷流
     "SITEBRUSHTASK",
@@ -124,8 +123,8 @@ __all__ = [
     "SITEFAVICON",
     "SITEUSERSEEDINGINFO",
     # 转移
-    "TRANSFERBLACKLIST",
-    "TRANSFERHISTORY",
+    "TRANSFERLEDGER",
+    "TRANSFEREVENT",
     "TRANSFERUNKNOWN",
     # 索引器
     "INDEXERSTATISTICS",
@@ -140,8 +139,6 @@ __all__ = [
     "MEDIASYNCSTATISTIC",
     # 搜索
     "SEARCHRESULTINFO",
-    # 同步
-    "SYNCHISTORY",
     # 系统
     "SYSTEMDICT",
 ]

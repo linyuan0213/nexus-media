@@ -31,6 +31,11 @@ _ALLOWED = {
     "123456",
     "token",
     "api_key",
+    # 阿里云 Captcha/浏览器指纹公开常量，非服务端密钥
+    "3795d28242a11619bc25f786f84e53d4",
+    "ab034ec0643f91399eb33e062dc7fae1",
+    "db7350f4ad5f28c9e2400d624a8eeae8",
+    "c86c020654e1b680a46eba6a4ebff85d",
 }
 
 

@@ -43,3 +43,62 @@ def contiguous_episodes(se_values: Iterable[str | None], season: int, start: int
     while cursor in present:
         cursor += 1
     return cursor - 1
+
+
+def contiguous_episode_numbers(
+    rows: Iterable[tuple[int | None, int | None, int | None]], season: int, start: int = 1
+) -> int:
+    """数值列版连续集计算；季包（集号为空）保守记为起点已存在."""
+    season_num = int(season or 1)
+    start_num = int(start or 1)
+    present: set[int] = set()
+    for row_season, ep_start, ep_end in rows:
+        if row_season != season_num:
+            continue
+        if ep_start is None:
+            present.add(start_num)
+            continue
+        end = ep_end if ep_end and ep_end >= ep_start else ep_start
+        present.update(range(ep_start, end + 1))
+    present = {e for e in present if e >= start_num}
+    if start_num not in present:
+        return start_num - 1
+    cursor = start_num
+    while cursor in present:
+        cursor += 1
+    return cursor - 1
+
+
+def season_episode_numbers(rows: Iterable[tuple[int | None, int | None, int | None]], season: int) -> set[int]:
+    """数值列版已入库集号集合；季包不计具体集."""
+    season_num = int(season or 1)
+    present: set[int] = set()
+    for row_season, ep_start, ep_end in rows:
+        if row_season != season_num or ep_start is None:
+            continue
+        end = ep_end if ep_end and ep_end >= ep_start else ep_start
+        present.update(range(ep_start, end + 1))
+    return present
+
+
+def season_episodes(se_values: Iterable[str | None], season: int) -> set[int]:
+    """返回某季记录里明确出现的集号集合（范围展开，季包不计具体集）.
+
+    用于订阅进度这种“实际已入库多少集”的展示；与 contiguous_episodes 不同，
+    允许中间断档，不要求从起点连续。
+    """
+    season_num = int(season or 1)
+    present: set[int] = set()
+    for se in se_values:
+        if not se:
+            continue
+        sm = _SEASON_RE.search(se)
+        if not sm or int(sm.group(1)) != season_num:
+            continue
+        em = _EPISODE_RANGE_RE.search(se)
+        if not em:
+            continue
+        ep_start = int(em.group(2))
+        ep_end = int(em.group(3)) if em.group(3) else ep_start
+        present.update(range(ep_start, ep_end + 1))
+    return present

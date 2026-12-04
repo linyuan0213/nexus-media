@@ -16,6 +16,7 @@ from app.db.repositories.base_repository import BaseRepository
 from app.db.repositories.identity_resolver import IdentityResolver
 from app.domain.media_types import ProviderMediaType
 from app.domain.metadata_policy import ANCHOR_POLICY
+from app.domain.parsed_torrent import ParsedTorrent
 from app.utils.json_utils import JsonUtils
 
 
@@ -78,6 +79,9 @@ class SearchRepository(BaseRepository):
                 anchor_provider = resolved.provider
                 anchor_external = resolved.external_id
                 identity_id = resolved.identity_id
+                seed = getattr(media_item, "parsed_seed", None)
+                if not isinstance(seed, ParsedTorrent):
+                    seed = ParsedTorrent.from_media(media_item)
 
                 mapping = {
                     "TORRENT_NAME": media_item.org_string or "",
@@ -88,9 +92,12 @@ class SearchRepository(BaseRepository):
                     "TYPE": mtype,
                     "TITLE": (media_item.title if ident_flag else title) or "",
                     "YEAR": (media_item.year if ident_flag else "") or "",
-                    "SEASON": media_item.get_season_string() or "",
-                    "EPISODE": media_item.get_episode_string() or "",
-                    "ES_STRING": media_item.get_season_episode_string() or "",
+                    "SEASON": seed.season_text,
+                    "EPISODE": seed.episode_text,
+                    "ES_STRING": seed.season_episode_text,
+                    "SEASON_NUMBER": seed.begin_season,
+                    "EPISODE_NUMBER": seed.begin_episode,
+                    "EPISODE_END": seed.end_episode,
                     "VOTE": media_item.vote_average or "0",
                     "IMAGE": (media_item.get_backdrop_image(default=False, original=True) or ""),
                     "POSTER": (media_item.get_poster_image() or ""),
@@ -105,10 +112,10 @@ class SearchRepository(BaseRepository):
                     "OVERVIEW": media_item.overview or "",
                     "RES_TYPE": JsonUtils.dumps(
                         {
-                            "respix": media_item.resource_pix,
-                            "restype": media_item.resource_type,
-                            "reseffect": media_item.resource_effect,
-                            "video_encode": media_item.video_encode,
+                            "respix": seed.resource_pix,
+                            "restype": seed.resource_type,
+                            "reseffect": seed.resource_effect,
+                            "video_encode": seed.video_encode,
                         }
                     ),
                     "RES_ORDER": media_item.res_order or "0",
@@ -122,7 +129,7 @@ class SearchRepository(BaseRepository):
                     "SITE": media_item.site or "",
                     "SITE_ORDER": media_item.site_order or "0",
                     "PAGEURL": media_item.page_url or (enclosure[:200] if enclosure else ""),
-                    "OTHERINFO": media_item.resource_team or "",
+                    "OTHERINFO": seed.resource_team or "",
                     "UPLOAD_VOLUME_FACTOR": (
                         media_item.upload_volume_factor if media_item.upload_volume_factor is not None else 1.0
                     ),
@@ -191,6 +198,22 @@ class SearchRepository(BaseRepository):
                 CONTENT_PROFILE=stmt.inserted.CONTENT_PROFILE,
                 METADATA_POLICY=stmt.inserted.METADATA_POLICY,
                 NAMING_PROFILE=stmt.inserted.NAMING_PROFILE,
+                TYPE=stmt.inserted.TYPE,
+                TITLE=stmt.inserted.TITLE,
+                YEAR=stmt.inserted.YEAR,
+                SEASON=stmt.inserted.SEASON,
+                EPISODE=stmt.inserted.EPISODE,
+                ES_STRING=stmt.inserted.ES_STRING,
+                OTHERINFO=stmt.inserted.OTHERINFO,
+                RES_TYPE=stmt.inserted.RES_TYPE,
+                RES_ORDER=stmt.inserted.RES_ORDER,
+                IMAGE=stmt.inserted.IMAGE,
+                POSTER=stmt.inserted.POSTER,
+                TMDBID=stmt.inserted.TMDBID,
+                OVERVIEW=stmt.inserted.OVERVIEW,
+                SEASON_NUMBER=stmt.inserted.SEASON_NUMBER,
+                EPISODE_NUMBER=stmt.inserted.EPISODE_NUMBER,
+                EPISODE_END=stmt.inserted.EPISODE_END,
             )
         if dialect == "postgresql":
             stmt = pg_insert(SEARCHRESULTINFO).values(mappings)
@@ -210,6 +233,22 @@ class SearchRepository(BaseRepository):
                 "CONTENT_PROFILE": stmt.excluded.CONTENT_PROFILE,
                 "METADATA_POLICY": stmt.excluded.METADATA_POLICY,
                 "NAMING_PROFILE": stmt.excluded.NAMING_PROFILE,
+                "TYPE": stmt.excluded.TYPE,
+                "TITLE": stmt.excluded.TITLE,
+                "YEAR": stmt.excluded.YEAR,
+                "SEASON": stmt.excluded.SEASON,
+                "EPISODE": stmt.excluded.EPISODE,
+                "ES_STRING": stmt.excluded.ES_STRING,
+                "OTHERINFO": stmt.excluded.OTHERINFO,
+                "RES_TYPE": stmt.excluded.RES_TYPE,
+                "RES_ORDER": stmt.excluded.RES_ORDER,
+                "IMAGE": stmt.excluded.IMAGE,
+                "POSTER": stmt.excluded.POSTER,
+                "TMDBID": stmt.excluded.TMDBID,
+                "OVERVIEW": stmt.excluded.OVERVIEW,
+                "SEASON_NUMBER": stmt.excluded.SEASON_NUMBER,
+                "EPISODE_NUMBER": stmt.excluded.EPISODE_NUMBER,
+                "EPISODE_END": stmt.excluded.EPISODE_END,
             },
         )
 

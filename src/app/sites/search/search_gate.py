@@ -27,11 +27,11 @@ class SiteSearchGate:
         subscribe = settings.get("subscribe") or {}
         try:
             concurrency = max(1, int(subscribe.get("site_search_concurrency", 1) or 1))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             concurrency = 1
         try:
             timeout = max(0.1, float(subscribe.get("site_search_timeout", 30) or 30))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             timeout = 30.0
         return concurrency, timeout
 
@@ -52,7 +52,7 @@ class SiteSearchGate:
             subscribe = settings.get("subscribe") or {}
             try:
                 seconds = max(1.0, float(subscribe.get("site_search_defer_seconds", 300) or 300))
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 seconds = 300.0
         now = time.time()
         with self._deferred_guard:
@@ -80,7 +80,7 @@ class SiteSearchGate:
         deadline = time.monotonic() + wait
         local = self._local_lock(key, concurrency)
         if not local.acquire(timeout=wait):
-            self.mark_deferred(key)
+            # 排队超时只是并发繁忙，不是站点限流；不能把站点整体退避。
             raise SiteSearchBusyError(f"站点 {key} 搜索繁忙")
 
         locks: list[Any] = []
@@ -98,7 +98,7 @@ class SiteSearchGate:
                 if locks or backend_down:
                     break
                 if time.monotonic() >= deadline:
-                    self.mark_deferred(key)
+                    # 等待分布式锁超时同样只表示繁忙，避免污染后续关键词搜索。
                     raise SiteSearchBusyError(f"站点 {key} 搜索繁忙")
                 time.sleep(0.2)
             yield

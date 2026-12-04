@@ -52,10 +52,24 @@ def _parse_base_info(ins: ConfigHtmlUserInfo) -> None:
     doc: Any = etree.HTML(ins._index_html)
     if doc is None:
         return
-    ret = doc.xpath('//a[contains(@href,"userdetails")]//b//text()')
+    # 新主题把当前用户放在隐藏的 #info_block 中（纯文本），而种子列表里的
+    # 发布者链接是 <a class="User_Name"><b>...</b></a>。必须优先当前用户，
+    # 否则会把页面里第一个上传者当成用户名。
+    ret = doc.xpath('//*[@id="info_block"]//a[contains(@href,"userdetails")]//text()')
     if ret:
-        ins.username = str(ret[0])
-    elif not ins.username:
+        ins.username = str(ret[0]).strip()
+    if not ins.username and ins.userid:
+        ret = doc.xpath(f'//a[contains(@href,"userdetails") and contains(@href,"id={ins.userid}")]//text()')
+        for value in ret:
+            text = str(value).strip()
+            if text and not text.upper().startswith("UID"):
+                ins.username = text
+                break
+    if not ins.username:
+        ret = doc.xpath('//a[contains(@href,"userdetails")]//b//text()')
+        if ret:
+            ins.username = str(ret[0])
+    if not ins.username:
         ret = doc.xpath('//a[contains(@href,"userdetails")]//text()')
         if ret:
             ins.username = str(ret[0])
@@ -130,9 +144,21 @@ def _parse_seeding(ins: ConfigHtmlUserInfo) -> None:
     referer = f"{ins._base_url_str}/userdetails.php?id={ins.userid}"
     if detail_page_text:
         detail_text = re.sub(r"&nbsp;", " ", detail_page_text)
-        m = re.search(r"\(\s*(\d+)\s*个种子[,，]\s*共计\s*([\d.]+\s*[KMGT]B)\s*\)", detail_text)
-        if not m:
-            m = re.search(r"(\d+)\s*个种子[,，]\s*共计\s*([\d.]+\s*[KMGT]B)", detail_text)
+        # 折叠列表包含 seeding/completed 等多个区块，汇总只能取 seeding 链接对应的区块。
+        summary_pattern = r"\(?\s*(\d+)\s*个种子[,，]\s*共计\s*([\d.]+\s*(?:[KMGT]B)?)\s*\)?"
+        seeding_link = re.search(
+            r"getusertorrentlistajax\(\s*['\"]?\d+['\"]?\s*,\s*['\"]seeding['\"]\s*,\s*['\"][^'\"]+['\"]",
+            detail_text,
+            re.I,
+        )
+        m = None
+        if seeding_link:
+            next_link = detail_text.find("getusertorrentlistajax", seeding_link.end())
+            section_end = next_link if next_link >= 0 else len(detail_text)
+            seeding_section = detail_text[seeding_link.end() : section_end]
+            m = re.search(summary_pattern, seeding_section, re.I)
+        else:
+            m = re.search(summary_pattern, detail_text, re.I)
         if m:
             ins.seeding = StringUtils.str_int(m.group(1))
             ins.seeding_size = StringUtils.num_filesize(m.group(2))

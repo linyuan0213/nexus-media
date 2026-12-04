@@ -149,7 +149,8 @@ RULES: list[ExtractionRule] = [
     ),
     ExtractionRule(
         name="dash_ep",
-        pattern=re.compile(r"\s[-~]\s*(\d{1,4})\b"),
+        # 排除 "- 2026" 这类年份，避免把发行年当集号。
+        pattern=re.compile(r"\s[-~]\s*(?!19\d{2}\b|20\d{2}\b)(\d{1,4})\b"),
         category="episode",
         priority=60,
         confidence=0.75,

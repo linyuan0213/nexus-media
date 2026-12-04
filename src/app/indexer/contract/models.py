@@ -17,6 +17,8 @@ class IndexerQuery:
     offset: int = 0
     limit: int = 100
     since: str | None = None
+    # 发起搜索的用户（用于站点指纹策略 source=user 解析绑定画像）
+    user_id: int | None = None
 
     def normalized(self) -> IndexerQuery:
         return IndexerQuery(
@@ -29,6 +31,7 @@ class IndexerQuery:
             offset=max(0, int(self.offset)),
             limit=max(1, min(1000, int(self.limit))),
             since=self.since,
+            user_id=self.user_id,
         )
 
 

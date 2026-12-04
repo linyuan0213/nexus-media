@@ -168,6 +168,7 @@ class PluginFieldConfig:
     multiple: bool = False
     required: bool = False
     help: str = ""
+    show_if: Any = None
 
 
 @dataclass
@@ -309,6 +310,7 @@ class PluginManifest:
                             "multiple": f.multiple,
                             "required": f.required,
                             "help": f.help,
+                            "show_if": f.show_if,
                         }
                         for f in (self.frontend.settings.fields if self.frontend.settings else [])
                     ],

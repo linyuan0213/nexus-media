@@ -5,7 +5,7 @@ import uuid
 
 from sqlalchemy.exc import IntegrityError
 
-from app.db.models import DOWNLOADHISTORY, TRANSFERHISTORY
+from app.db.models import DOWNLOADHISTORY, TRANSFERLEDGER
 from app.db.models.lifecycle import MediaLifecycle, MediaLifecycleEvent
 from app.db.models.media_series import MediaSeries, MediaSeriesAlias, MediaSeriesSeason
 from app.db.models.subscribe import SubscribeHistory, SubscribeTorrents, SubscribeTvs
@@ -191,7 +191,7 @@ class MediaSeriesRepository(BaseRepository):
                 SubscribeHistory,
                 SubscribeTorrents,
                 DOWNLOADHISTORY,
-                TRANSFERHISTORY,
+                TRANSFERLEDGER,
                 MediaLifecycle,
                 MediaLifecycleEvent,
             ):

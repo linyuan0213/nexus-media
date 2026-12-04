@@ -36,6 +36,18 @@ class MediaRef:
             )
 
 
+_INTERNAL_PROVIDERS = frozenset({"content_id", "unknown"})
+
+
+def concrete_provider(*values: Any) -> str:
+    """按优先级返回首个真实 provider；过滤内部占位值并统一小写."""
+    for value in values:
+        provider = str(value or "").strip().lower()
+        if provider and provider not in _INTERNAL_PROVIDERS:
+            return provider
+    return ""
+
+
 def normalize_identity_key(value: Any) -> str:
     """归一化订阅/缺失季集使用的媒体键.
 
@@ -164,11 +176,11 @@ def media_series_scope_key(media: Any) -> str:
     if season is None and hasattr(media, "get_season_seq"):
         try:
             season = media.get_season_seq()
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             season = None
     if season is None:
         return series_key
     try:
         return f"{series_key}:S{int(season):02d}"
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return series_key

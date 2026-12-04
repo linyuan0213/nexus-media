@@ -65,13 +65,38 @@ class CustomWordGroupRepositoryAdapter(ICustomWordGroupRepository):
         rows = self._repo.get_custom_word_groups(gid=gid, tmdbid=tmdbid, gtype=gtype)
         return [e for e in [CustomWordGroupEntity.from_orm(r) for r in rows] if e is not None]
 
-    def is_custom_word_group_existed(self, tmdbid: int | None = None, gtype: int | None = None) -> bool:
-        return self._repo.is_custom_word_group_existed(tmdbid=tmdbid, gtype=gtype)
+    def is_custom_word_group_existed(
+        self, tmdbid: int | None = None, gtype: int | None = None, identity_id: str | None = None
+    ) -> bool:
+        return self._repo.is_custom_word_group_existed(tmdbid=tmdbid, gtype=gtype, identity_id=identity_id)
 
     def insert_custom_word_groups(
-        self, title: str, year: str, gtype: int, tmdbid: int, season_count: int, note: str | None = None
+        self,
+        title: str,
+        year: str,
+        gtype: int,
+        tmdbid: int,
+        season_count: int,
+        note: str | None = None,
+        identity_id: str | None = None,
+        anchor_provider: str | None = None,
+        anchor_external_id: str | None = None,
+        content_profile: str | None = None,
     ) -> bool:
-        return bool(self._repo.insert_custom_word_groups(title, year, gtype, tmdbid, season_count, note))
+        return bool(
+            self._repo.insert_custom_word_groups(
+                title,
+                year,
+                gtype,
+                tmdbid,
+                season_count,
+                note,
+                identity_id=identity_id,
+                anchor_provider=anchor_provider,
+                anchor_external_id=anchor_external_id,
+                content_profile=content_profile,
+            )
+        )
 
     def delete_custom_word_group(self, gid: int) -> bool:
         return bool(self._repo.delete_custom_word_group(gid=gid))

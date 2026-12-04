@@ -25,6 +25,7 @@ from app.sites.config.runtime_config import ProfileRouter, SiteRuntimeConfig
 from app.sites.config.site_definition import SiteDefinition
 from app.sites.http import site_rate_limit, spa_signer
 from app.sites.search.searchers import _TRANSFORMS
+from app.sites.search.timeouts import site_request_timeout
 from app.utils.config_tools import get_proxies
 from app.utils.json_utils import JsonUtils
 
@@ -210,6 +211,7 @@ class ApiSiteSearcher:
                 config=HttpClientConfig(
                     proxy_url=proxy_url,
                     enable_http2=bool(self._api and self._api.http2),
+                    timeout=site_request_timeout(),
                 ),
                 rate_limiter=rate_limiter_engine,
             )
@@ -360,7 +362,7 @@ class ApiSiteSearcher:
             return
         try:
             detail = detail_template.format(tid=item_id)
-        except (KeyError, ValueError):
+        except KeyError, ValueError:
             return
         if detail.startswith("http"):
             result["page_url"] = detail
@@ -402,7 +404,7 @@ class ApiSiteSearcher:
             elif isinstance(obj, list):
                 try:
                     obj = obj[int(key)]
-                except (ValueError, IndexError):
+                except ValueError, IndexError:
                     return None
             else:
                 return None
@@ -484,6 +486,10 @@ class ApiSiteSearcher:
                 idx = int(args[1]) if len(args) > 1 else 0
                 parts = str(value).split(delim)
                 value = parts[idx] if idx < len(parts) else ""
+            elif name == "re_sub":
+                pattern = args[0] if args else ""
+                replacement = args[1] if len(args) > 1 else ""
+                value = re.sub(pattern, replacement, str(value))
             elif name == "replace":
                 old = args[0] if args else ""
                 new = args[1] if len(args) > 1 else ""

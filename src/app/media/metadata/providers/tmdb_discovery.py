@@ -52,6 +52,14 @@ _COUNTRY_ISO = {
 }
 
 
+_TMDB_SORTS = {
+    "rating_desc": "vote_average.desc",
+    "rating_asc": "vote_average.asc",
+    "release_date_desc": "release_date.desc",
+    "release_date_asc": "release_date.asc",
+}
+
+
 class TmdbDiscovery:
     """TMDB 趋势/热门/季度档 feed."""
 
@@ -84,6 +92,7 @@ class TmdbDiscovery:
                     title=title,
                     kind=kind,
                     facets=(["season", "year", "genre", "country"] if seasonal else ["year", "genre", "country"]),
+                    supported_sorts=(list(_TMDB_SORTS) if key != "trending" else []),
                 )
             )
         return feeds
@@ -93,7 +102,10 @@ class TmdbDiscovery:
             return DiscoveryPage(items=[], page=page)
         country = str(filters.get("country") or "").strip()
         country_code = _COUNTRY_ISO.get(country)
-        if country_code and feed in {"popular_movies", "popular_tvs", "trending"}:
+        sort = str(filters.get("sort") or "")
+        if sort in _TMDB_SORTS:
+            raw = self._sorted_discover(feed, page, filters, sort)
+        elif country_code and feed in {"popular_movies", "popular_tvs", "trending"}:
             raw = self._country_discover(feed, page, country_code)
         elif feed == "trending":
             raw = self._media.get_tmdb_trending_all_week(page) or []
@@ -134,6 +146,29 @@ class TmdbDiscovery:
             has_more=bool(raw and len(raw) >= 20),
             facets={"genre": facets, "country": _country_options()},
         )
+
+    def _sorted_discover(self, feed: str, page: int, filters: dict, sort: str) -> list[dict]:
+        params: dict[str, Any] = {"sort_by": _TMDB_SORTS[sort]}
+        country_code = _COUNTRY_ISO.get(str(filters.get("country") or "").strip())
+        if country_code:
+            params["with_origin_country"] = country_code
+        if feed == "seasonal_movie":
+            start, end = season_range(str(filters.get("season") or current_season()))
+            params["primary_release_date.gte"] = start
+            params["primary_release_date.lte"] = end
+            provider_type = ProviderMediaType.MOVIE
+        elif feed in {"seasonal_tv", "seasonal_anime"}:
+            start, end = season_range(str(filters.get("season") or current_season()))
+            params["first_air_date.gte"] = start
+            params["first_air_date.lte"] = end
+            if feed == "seasonal_anime":
+                params["with_genres"] = 16
+            provider_type = ProviderMediaType.SERIES
+        else:
+            provider_type = ProviderMediaType.MOVIE if feed == "popular_movies" else ProviderMediaType.SERIES
+        if sort.startswith("release_date") and provider_type != ProviderMediaType.MOVIE:
+            params["sort_by"] = params["sort_by"].replace("release_date", "first_air_date")
+        return self._media.get_tmdb_discover(provider_type, params=params, page=page) or []
 
     def _country_discover(self, feed: str, page: int, country_code: str) -> list[dict]:
         params: dict[str, Any] = {

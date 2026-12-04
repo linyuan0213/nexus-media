@@ -443,7 +443,7 @@ class DatabaseFactory:
             db_config = config.get("database", {})
             db_type = db_config.get("type", "sqlite")
             return db_type.lower()
-        except (AttributeError, KeyError, TypeError):
+        except AttributeError, KeyError, TypeError:
             return DatabaseFactory.SQLITE
 
     @staticmethod
@@ -459,7 +459,7 @@ class DatabaseFactory:
             config = settings.get()
             db_config = config.get("database", {})
             return db_config.get(key, default)
-        except (AttributeError, KeyError, TypeError):
+        except AttributeError, KeyError, TypeError:
             return default
 
     @staticmethod
@@ -478,7 +478,7 @@ class DatabaseFactory:
             db_config = config.get("database", {})
             value = db_config.get(key)
             return int(value) if value is not None else default
-        except (AttributeError, KeyError, TypeError, ValueError):
+        except AttributeError, KeyError, TypeError, ValueError:
             return default
 
     @staticmethod
@@ -487,7 +487,7 @@ class DatabaseFactory:
         db_type = DatabaseFactory._get_config_db_type()
 
         if db_type == DatabaseFactory.SQLITE:
-            db_path = os.path.join(settings.data_path, "user.db")
+            db_path = DatabaseFactory._get_config_value("sqlite_path") or os.path.join(settings.data_path, "user.db")
             return DatabaseFactory.get_database_url(db_type, db_path=db_path)
         else:
             database = DatabaseFactory._get_config_value("database", "nexus_media")

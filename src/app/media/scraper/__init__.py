@@ -41,7 +41,7 @@ from app.utils.json_utils import JsonUtils
 from .chinese_credits import ChineseCredits
 from .image_downloader import ImageDownloader
 from .media_library import MediaLibrary
-from .nfo_generator import NfoGenerator
+from .nfo_generator import NfoGenerator, select_episode
 from .poster_quality import has_legacy_watermark_marker, synthetic_poster_path
 from .poster_quality import is_placeholder_image as _poster_is_placeholder
 from .processor_registry import scraper_processor_registry
@@ -223,13 +223,24 @@ class Scraper:
             image_groups.append(("fanart", "backdrop"))
         if pic_required and image_groups:
             roots = [file_dir, parent_dir] if is_tv else [file_dir]
+            flat_prefix = (
+                f"{os.path.splitext(os.path.basename(file))[0]}-"
+                if os.path.basename(os.path.normpath(file_dir)) != os.path.splitext(os.path.basename(file))[0]
+                else ""
+            )
             for names in image_groups:
                 # 海报/背景/缩略图必须分别存在；有 fanart 不代表 poster 已完成。
-                if not any(
-                    self._target_exists(os.path.join(root, f"{name}{ext}"), dst_backend)
-                    for root in roots
+                # 平铺布局的资源名是 "<番号>-poster.webp"，也要算作完成。
+                candidates = {
+                    f"{prefix}{name}{ext}"
                     for name in names
+                    for prefix in (flat_prefix, "")
                     for ext in (".jpg", ".jpeg", ".png", ".webp")
+                }
+                if not any(
+                    self._target_exists(os.path.join(root, candidate), dst_backend)
+                    for root in roots
+                    for candidate in candidates
                 ):
                     return False
         return True
@@ -355,6 +366,8 @@ class Scraper:
                     else:
                         log.error(f"[Scraper]{file} 普通媒体快照刮削未生成完整 NFO/图片")
                     continue
+                medias: dict = {}
+                media_info = None
                 tmdbid = self._extract_tmdbid(file, mi, dst_backend)
                 if tmdbid and not force_nfo:
                     log.info(f"[Scraper]读取到本地nfo文件的tmdbid：{tmdbid}")
@@ -366,68 +379,85 @@ class Scraper:
                     )
                     media_info = mi
                 else:
-                    # 尝试从下载历史中读取订阅时记录的 TMDB 信息（TMDB 身份确定，季/集仍从文件名解析）
-                    (
-                        dl_tmdbid,
-                        dl_type,
-                        dl_anchor_provider,
-                        dl_anchor_external,
-                        dl_content_profile,
-                    ) = self._download_history_tmdb(file)
-                    if dl_tmdbid or dl_anchor_provider:
-                        log.info(f"[Scraper]从下载历史读取到tmdbid：{dl_tmdbid}，类型={dl_type}")
-                        dl_mtype = ProviderMediaType.from_value(dl_type) or mi.type or ProviderMediaType.MOVIE
-                        db_anchor = str(dl_tmdbid or "").startswith("DB:") or (
-                            dl_anchor_provider and dl_anchor_provider != "tmdb" and not str(dl_tmdbid or "").isdigit()
-                        )
-                        if db_anchor:
-                            # 豆瓣直连：不查询 TMDB，季/集只从文件名解析
-                            media_info = mi
-                            media_info.tmdb_id = str(dl_tmdbid) if str(dl_tmdbid or "").startswith("DB:") else ""
-                            media_info.douban_id = str(dl_anchor_external or "").strip() or (
-                                str(dl_tmdbid)[3:] if str(dl_tmdbid or "").startswith("DB:") else ""
+                    nfo_ref = self._extract_nfo_ref(file, mi, dst_backend)
+                    if nfo_ref:
+                        provider, external = nfo_ref
+                        mi.anchor_provider = provider
+                        mi.anchor_external_id = external
+                        if self._metadata_gateway is not None:
+                            mi.set_provider_data(
+                                self._metadata_gateway.details(
+                                    provider, external, media_type=mi.type, append_to_response="all"
+                                )
                             )
-                            media_info.type = dl_mtype
-                            log.info(f"[Scraper]豆瓣订阅刮削使用豆瓣元数据：{dl_anchor_external}")
+                        media_info = mi
+                        log.info(f"[Scraper]读取到 NFO 统一引用：{provider}:{external}")
+                    else:
+                        # 尝试从下载历史中读取订阅时记录的 TMDB 信息（TMDB 身份确定，季/集仍从文件名解析）
+                        (
+                            dl_tmdbid,
+                            dl_type,
+                            dl_anchor_provider,
+                            dl_anchor_external,
+                            dl_content_profile,
+                        ) = self._download_history_tmdb(file)
+                        if dl_tmdbid or dl_anchor_provider:
+                            log.info(f"[Scraper]从下载历史读取到tmdbid：{dl_tmdbid}，类型={dl_type}")
+                            dl_mtype = ProviderMediaType.from_value(dl_type) or mi.type or ProviderMediaType.MOVIE
+                            db_anchor = str(dl_tmdbid or "").startswith("DB:") or (
+                                dl_anchor_provider
+                                and dl_anchor_provider != "tmdb"
+                                and not str(dl_tmdbid or "").isdigit()
+                            )
+                            if db_anchor:
+                                # 豆瓣直连：不查询 TMDB，季/集只从文件名解析
+                                media_info = mi
+                                media_info.tmdb_id = str(dl_tmdbid) if str(dl_tmdbid or "").startswith("DB:") else ""
+                                media_info.douban_id = str(dl_anchor_external or "").strip() or (
+                                    str(dl_tmdbid)[3:] if str(dl_tmdbid or "").startswith("DB:") else ""
+                                )
+                                media_info.type = dl_mtype
+                                log.info(f"[Scraper]豆瓣订阅刮削使用豆瓣元数据：{dl_anchor_external}")
+                            else:
+                                if self._metadata_gateway is None:
+                                    log.warn(f"[Scraper]{file} 元数据网关不可用，legacy TMDB 兜底失败")
+                                    media_info = mi
+                                else:
+                                    tmdb_details = self._metadata_gateway.details(
+                                        "tmdb", dl_tmdbid, media_type=dl_mtype, append_to_response="all"
+                                    )
+                                    if tmdb_details:
+                                        mi.set_provider_data(tmdb_details)
+                                        # 再用 identify_files 解析季/集（有 tmdb_info 时跳过网络查询，仅做本地解析）
+                                        medias = self._metadata_gateway.media_info_on_files(
+                                            file_list=[file],
+                                            tmdb_info=tmdb_details,
+                                            media_type=dl_mtype,
+                                            append_to_response="all",
+                                            backend=dst_backend,
+                                        )
+                                        if medias:
+                                            media_info = next(iter(medias.values()), mi)
+                                        else:
+                                            media_info = mi
+                                    else:
+                                        log.warn(f"[Scraper]{file} 网关未返回下载历史 TMDB 详情，保留本地识别结果")
+                                        media_info = mi
+                            media_info.anchor_provider = dl_anchor_provider or media_info.anchor_provider
+                            media_info.anchor_external_id = dl_anchor_external or media_info.anchor_external_id
+                            media_info.content_profile = dl_content_profile or media_info.content_profile or "default"
                         else:
                             if self._metadata_gateway is None:
-                                log.warn(f"[Scraper]{file} 元数据网关不可用，legacy TMDB 兜底失败")
-                                media_info = mi
-                            else:
-                                tmdb_details = self._metadata_gateway.details(
-                                    "tmdb", dl_tmdbid, media_type=dl_mtype, append_to_response="all"
-                                )
-                                if tmdb_details:
-                                    mi.set_provider_data(tmdb_details)
-                                    # 再用 identify_files 解析季/集（有 tmdb_info 时跳过网络查询，仅做本地解析）
-                                    medias = self._metadata_gateway.media_info_on_files(
-                                        file_list=[file],
-                                        tmdb_info=tmdb_details,
-                                        media_type=dl_mtype,
-                                        append_to_response="all",
-                                        backend=dst_backend,
-                                    )
-                                    if medias:
-                                        media_info = next(iter(medias.values()), mi)
-                                    else:
-                                        media_info = mi
-                                else:
-                                    log.warn(f"[Scraper]{file} 网关未返回下载历史 TMDB 详情，保留本地识别结果")
-                                    media_info = mi
-                        media_info.anchor_provider = dl_anchor_provider or media_info.anchor_provider
-                        media_info.anchor_external_id = dl_anchor_external or media_info.anchor_external_id
-                        media_info.content_profile = dl_content_profile or media_info.content_profile or "default"
-                    else:
-                        if self._metadata_gateway is None:
-                            log.warn(f"[Scraper]{file} 元数据网关不可用，无法识别媒体信息")
-                            continue
-                        medias = self._metadata_gateway.media_info_on_files(
-                            file_list=[file], append_to_response="all", backend=dst_backend
-                        )
-                        if not medias:
-                            log.warn(f"[Scraper]{file} 无法识别媒体信息")
-                            continue
-                        media_info = next(iter(medias.values()), None)
+                                log.warn(f"[Scraper]{file} 元数据网关不可用，无法识别媒体信息")
+                                continue
+                            medias = self._metadata_gateway.media_info_on_files(
+                                file_list=[file], append_to_response="all", backend=dst_backend
+                            )
+                            if not medias:
+                                log.warn(f"[Scraper]{file} 无法识别媒体信息")
+                                continue
+                        if media_info is None:
+                            media_info = next(iter(medias.values()), None)
                 if media_info is not None and self._metadata_gateway is not None:
                     # 转移阶段已写入的快照优先直接读取，避免重复抓取和重复限流。
                     snapshot = self._latest_snapshot(media_info)
@@ -494,6 +524,9 @@ class Scraper:
         return self._has_scraped_metadata(target, dst_backend)
 
     def _scrape_movie_from_snapshot(self, snapshot, media, dir_path, file_name, force_nfo, force_pic):
+        # 平铺布局（视频直接放在分类目录）必须按视频文件名区分图片，避免同目录互相覆盖。
+        flat = os.path.basename(os.path.normpath(dir_path)) != file_name
+        self._local.asset_prefix = f"{file_name}-" if flat else ""
         scraper_movie_nfo = self._scraper_nfo.get("movie", {})
         scraper_movie_pic = self._scraper_pic.get("movie", {})
         # 先运行插件快照处理器，再补图/补演员，避免 actor_fallback 尚未生成。
@@ -518,18 +551,43 @@ class Scraper:
         if getattr(self._local, "dst_backend", None) is None:
             self._apply_watermark(snapshot, dir_path)
         self._ensure_poster_thumb(dir_path, file_name)
+        self._finalize_flat_nfo(dir_path, file_name)
+
+    def _finalize_flat_nfo(self, dir_path: str, file_name: str) -> None:
+        """把 NFO 图片标签改成实际落盘文件（webp/jpg 都可能）."""
+        nfo_path = os.path.join(dir_path, f"{file_name}.nfo")
+        if not os.path.exists(nfo_path):
+            return
+        replacements: dict[str, str] = {}
+        for base in ("poster", "thumb", "fanart", "background", "banner"):
+            path = self._find_image(dir_path, base)
+            if path:
+                replacements[base] = os.path.basename(path)
+        if "poster" in replacements:
+            # <cover> 也可能是插件写入的远程海报，统一改成落盘文件。
+            replacements["cover"] = replacements["poster"]
+        if not replacements:
+            return
+        with open(nfo_path, encoding="utf-8", errors="ignore") as handle:
+            content = handle.read()
+        for base, name in replacements.items():
+            content = re.sub(rf"<{base}>[^<]*</{base}>", f"<{base}>{name}</{base}>", content, count=1)
+        with open(nfo_path, "w", encoding="utf-8") as handle:
+            handle.write(content)
 
     def _ensure_poster_thumb(self, dir_path: str, file_name: str) -> None:
         """Emby 首页缩略图优先使用 poster，避免回退到未裁剪的 fanart."""
         poster_path = ""
+        poster_base = self._asset_name("poster")
+        thumb_base = self._asset_name("thumb")
         for ext in (".jpg", ".jpeg", ".png", ".webp"):
-            candidate = os.path.join(dir_path, f"poster{ext}")
+            candidate = os.path.join(dir_path, f"{poster_base}{ext}")
             if os.path.exists(candidate):
                 poster_path = candidate
                 break
         if not poster_path:
             return
-        thumb_path = os.path.join(dir_path, "thumb.jpg")
+        thumb_path = os.path.join(dir_path, f"{thumb_base}.jpg")
         try:
             if not os.path.exists(thumb_path):
                 shutil.copyfile(poster_path, thumb_path)
@@ -537,7 +595,7 @@ class Scraper:
             if os.path.exists(nfo_path):
                 with open(nfo_path, encoding="utf-8", errors="ignore") as handle:
                     content = handle.read()
-                content = re.sub(r"<thumb>.*?</thumb>", "<thumb>thumb.jpg</thumb>", content, flags=re.S)
+                content = re.sub(r"<thumb>.*?</thumb>", f"<thumb>{thumb_base}.jpg</thumb>", content, flags=re.S)
                 with open(nfo_path, "w", encoding="utf-8") as handle:
                     handle.write(content)
         except Exception as exc:  # noqa: BLE001 - 缩略图失败不影响主海报
@@ -574,13 +632,9 @@ class Scraper:
             if force_nfo or not self._exists(season_nfo):
                 self._nfo_gen.gen_season_nfo_from_snapshot(season, season_number, dir_path)
 
-        episode = next(
-            (
-                item
-                for item in snapshot.episodes
-                if item.season_number == season_number and item.episode_number == episode_number
-            ),
-            None,
+        episode = select_episode(
+            [item for item in snapshot.episodes if item.season_number == season_number],
+            episode_number,
         )
         if episode is not None and (scraper_tv_nfo.get("episode_basic") or scraper_tv_nfo.get("episode_credits")):
             episode_nfo = os.path.join(dir_path, f"{file_name}.nfo")
@@ -609,10 +663,14 @@ class Scraper:
             return
         scraper_processor_registry.process_watermark(target_dir, snapshot)
 
-    @staticmethod
-    def _find_image(target_dir: str, name: str) -> str | None:
+    def _asset_name(self, name: str) -> str:
+        prefix = str(getattr(self._local, "asset_prefix", "") or "")
+        return f"{prefix}{name}"
+
+    def _find_image(self, target_dir: str, name: str) -> str | None:
+        base = self._asset_name(name)
         for ext in (".jpg", ".jpeg", ".png", ".webp"):
-            candidate = os.path.join(target_dir, f"{name}{ext}")
+            candidate = os.path.join(target_dir, f"{base}{ext}")
             if os.path.exists(candidate):
                 return candidate
         return None
@@ -675,7 +733,7 @@ class Scraper:
                         continue
             except Exception:
                 continue
-            poster = os.path.join(target_dir, "poster.jpg")
+            poster = os.path.join(target_dir, f"{self._asset_name('poster')}.jpg")
             try:
                 shutil.copyfile(source, poster)
             except OSError as exc:
@@ -691,7 +749,7 @@ class Scraper:
             return
         poster_path = None
         for ext in (".jpg", ".jpeg", ".png", ".webp"):
-            candidate = os.path.join(target_dir, f"poster{ext}")
+            candidate = os.path.join(target_dir, f"{self._asset_name('poster')}{ext}")
             if os.path.exists(candidate):
                 poster_path = candidate
                 break
@@ -709,7 +767,7 @@ class Scraper:
                 width, height = img.size
                 if width > height * 1.15:
                     # 横版整张封套：先保留完整图做 fanart，再只裁正面封面。
-                    fanart_path = os.path.join(target_dir, "fanart.jpg")
+                    fanart_path = os.path.join(target_dir, f"{self._asset_name('fanart')}.jpg")
                     if not os.path.exists(fanart_path):
                         img.save(fanart_path, quality=92)
                     modes = scraper_processor_registry.process_poster(poster_path, snapshot)
@@ -720,6 +778,13 @@ class Scraper:
                             cropped.crop((max(0, cw - target_w), 0, cw, ch)).save(poster_path, quality=94)
                             modes = list(modes) + ["fallback-right"]
                     log.info(f"[Scraper]封面裁剪模式 {','.join(modes) or 'fallback-right'}：{poster_path}")
+                    return
+                if width >= height * 0.85:
+                    # 近方形剧照按 2:3 居中裁成竖版海报，避免媒体服务器卡片二次裁切。
+                    target_w = max(1, int(height * 2 / 3))
+                    left = max(0, (width - target_w) // 2)
+                    img.crop((left, 0, left + target_w, height)).save(poster_path, quality=94)
+                    log.info(f"[Scraper]封面裁剪模式 square-center：{poster_path}")
                     return
             modes = scraper_processor_registry.process_poster(poster_path, snapshot)
             if modes:
@@ -746,7 +811,7 @@ class Scraper:
             if has_legacy_watermark_marker(target_dir):
                 # 旧版 40 字节 marker 说明 poster 来自旧版横版裁切，必须重建。
                 for ext in (".jpg", ".jpeg", ".png", ".webp"):
-                    old = os.path.join(target_dir, f"poster{ext}")
+                    old = os.path.join(target_dir, f"{self._asset_name('poster')}{ext}")
                     if os.path.exists(old):
                         try:
                             os.remove(old)
@@ -807,7 +872,8 @@ class Scraper:
         min_height,
         require_portrait=False,
     ):
-        if file_name == "poster" and self._portrait_image_exists(target_dir, "poster", min_width):
+        asset = self._asset_name(file_name)
+        if file_name == "poster" and self._portrait_image_exists(target_dir, asset, min_width):
             log.debug(f"[Scraper]保留已有竖版海报：{target_dir}")
             return True
         # 海报按优先级依次尝试更多来源；前几个可能是 NOW PRINTING 占位图。
@@ -817,13 +883,13 @@ class Scraper:
             if not url or url.rstrip("/").endswith("/login"):
                 continue
             try:
-                if not self._downloader.download(url, target_dir, file_name, force):
+                if not self._downloader.download(url, target_dir, asset, force):
                     continue
-                if self._valid_image(target_dir, file_name, min_width, min_height):
+                if self._valid_image(target_dir, asset, min_width, min_height):
                     if require_portrait:
                         path = next(
                             (
-                                os.path.join(target_dir, f"{file_name}{ext}")
+                                os.path.join(target_dir, f"{asset}{ext}")
                                 for ext in (".jpg", ".jpeg", ".png", ".webp")
                                 if os.path.exists(os.path.join(target_dir, f"{file_name}{ext}"))
                             ),
@@ -1044,7 +1110,7 @@ class Scraper:
             try:
                 url = getter(media_type=media_type, queryid=query_id)
                 if url:
-                    self._downloader.download(url, target_dir, file_name, force_pic)
+                    self._downloader.download(url, target_dir, self._asset_name(file_name), force_pic)
             except Exception as exc:  # noqa: BLE001
                 log.debug(f"[Scraper]Fanart {image_type} 下载失败: {exc}")
 
@@ -1262,6 +1328,28 @@ class Scraper:
             else:
                 if os.path.exists(tv_nfo):
                     return MediaLibrary.get_tmdbid_from_nfo(tv_nfo)
+        return None
+
+    def _extract_nfo_ref(self, file_path, meta_info, dst_backend=None):
+        """提取 NFO 中的非 TMDB 统一引用（content_id/douban 等）."""
+        candidates = []
+        if meta_info.type == ProviderMediaType.MOVIE:
+            candidates = [
+                os.path.join(os.path.dirname(file_path), "movie.nfo"),
+                os.path.join(os.path.splitext(file_path)[0] + ".nfo"),
+            ]
+        else:
+            candidates = [os.path.join(os.path.dirname(os.path.dirname(file_path)), "tvshow.nfo")]
+        for nfo in candidates:
+            if dst_backend is not None:
+                if dst_backend.exists(nfo):
+                    found = MediaLibrary.get_ref_from_nfo_remote(nfo, dst_backend)
+                    if found:
+                        return found
+            elif os.path.exists(nfo):
+                found = MediaLibrary.get_ref_from_nfo(nfo)
+                if found:
+                    return found
         return None
 
     def _exists(self, path: str) -> bool:

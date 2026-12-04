@@ -5,6 +5,7 @@ from app.core.settings import settings
 from app.db.transaction import transaction_scope
 from app.domain.entities.rss import SubscribeState
 from app.domain.media_types import ProviderMediaType
+from app.domain.season import season_number
 from app.media import meta_info
 from app.media.metadata.gateway import MetadataContext, MetadataGateway
 from app.services.subscribe.management.utils import gen_rss_note
@@ -102,7 +103,7 @@ class SubscribeRefreshService:
                     title=str(name or media_info.title or ""),
                     year=str(media_info.year or year or "") or None,
                     media_type=ProviderMediaType.SERIES,
-                    season=int(str(season).replace("S", "")),
+                    season=season_number(season) or 1,
                     content_profile="default",
                 )
                 if total_ep:
@@ -210,7 +211,7 @@ class SubscribeRefreshService:
         media_info.release_date = str(self._snapshot_value(snapshot, "release_date") or "")
         try:
             media_info.vote_average = float(self._snapshot_value(snapshot, "vote_average") or 0)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             media_info.vote_average = 0.0
         media_info.anchor_provider = rss_info.get("anchor_provider")
         media_info.anchor_external_id = rss_info.get("anchor_external_id")
@@ -237,7 +238,7 @@ class SubscribeRefreshService:
         overview = str(self._snapshot_value(snapshot, "overview") or "")
         poster = self._snapshot_poster(snapshot)
         tmdb_id = self._snapshot_tmdb_id(snapshot)
-        season = int(str(rss_info.get("season") or 1).replace("S", ""))
+        season = season_number(rss_info.get("season") or 1) or 1
         total_episode = 0
         for item in snapshot.get("seasons") or []:
             if isinstance(item, dict) and int(item.get("season_number") or -1) == season:
@@ -257,7 +258,7 @@ class SubscribeRefreshService:
         media_info.release_date = str(self._snapshot_value(snapshot, "first_air_date") or "")
         try:
             media_info.vote_average = float(self._snapshot_value(snapshot, "vote_average") or 0)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             media_info.vote_average = 0.0
         media_info.anchor_provider = rss_info.get("anchor_provider")
         media_info.anchor_external_id = rss_info.get("anchor_external_id")

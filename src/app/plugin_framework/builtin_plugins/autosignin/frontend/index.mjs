@@ -1,44 +1,77 @@
-/** AutoSignIn 插件前端，包含 HistoryPage 签到历史页面 */
+/** AutoSignIn 插件前端：签到历史。 */
 
-export default function(host) {
+export default function (host) {
   const { h, ref, onMounted, computed } = host.Vue;
-  const IconifyIcon = host.IconifyIcon;
+  const { NButton } = host.NaiveUI;
+  const { IconifyIcon, PageHeader, PluginUI } = host;
   const rc = host.api;
 
-  // ---------- 辅助函数 ----------
-  function formatDate(dateStr) {
-    const date = new Date(dateStr);
+  const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+  function parseDate(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+    if (!match) return null;
+    const date = new Date(
+      Number(match[1]),
+      Number(match[2]) - 1,
+      Number(match[3]),
+    );
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  function dateMeta(value) {
+    const date = parseDate(value);
+    if (!date) {
+      return { label: String(value ?? '—'), full: '', day: '—' };
+    }
     const today = new Date();
     const yesterday = new Date(today);
     yesterday.setDate(yesterday.getDate() - 1);
-    const isToday = date.toDateString() === today.toDateString();
-    const isYesterday = date.toDateString() === yesterday.toDateString();
-    let prefix = '';
-    if (isToday) prefix = '今天';
-    else if (isYesterday) prefix = '昨天';
-    return prefix ? `${prefix} · ${dateStr}` : dateStr;
+    let label = `${date.getMonth() + 1}月${date.getDate()}日`;
+    if (date.toDateString() === today.toDateString()) label = '今天';
+    if (date.toDateString() === yesterday.toDateString()) label = '昨天';
+    const isRelative = label === '今天' || label === '昨天';
+    return {
+      label,
+      day: String(date.getDate()),
+      full: isRelative
+        ? `${date.getMonth() + 1}月${date.getDate()}日 · ${WEEKDAYS[date.getDay()]}`
+        : WEEKDAYS[date.getDay()],
+    };
   }
 
-  function getSiteNames(siteIds, namesMap) {
-    if (!siteIds || !namesMap) return [];
-    return siteIds.map((id) => namesMap[id] || `站点 ${id}`).filter(Boolean);
+  function siteNames(siteIds, namesMap) {
+    if (!Array.isArray(siteIds)) return [];
+    return siteIds
+      .map((id) => namesMap?.[id] || `站点 ${id}`)
+      .filter(Boolean);
   }
 
-  // ---------- 签到历史页面 ----------
   const HistoryPage = {
     name: 'SigninHistoryPage',
     setup() {
       const loading = ref(false);
+      const errorMsg = ref('');
       const historyData = ref({});
 
       async function fetchData() {
         if (!rc) return;
         loading.value = true;
+        errorMsg.value = '';
         try {
-          const res = await rc.get('/plugin-framework/plugins/autosignin/data/history.json');
-          historyData.value = res || {};
-        } catch (e) {
-          console.error('[AutoSignIn] 获取签到历史失败:', e);
+          const response = await rc.get(
+            '/plugin-framework/plugins/autosignin/data/history.json',
+            { params: { preserve_keys: true } },
+          );
+          const data =
+            response?.data?.data ?? response?.data ?? response ?? {};
+          historyData.value =
+            data && typeof data === 'object' && !Array.isArray(data)
+              ? data
+              : {};
+        } catch (error) {
+          errorMsg.value = error?.message || '获取签到历史失败';
+          console.error('[AutoSignIn] 获取签到历史失败:', error);
         } finally {
           loading.value = false;
         }
@@ -46,117 +79,211 @@ export default function(host) {
 
       onMounted(fetchData);
 
-      const sortedDates = computed(() => {
-        return Object.keys(historyData.value).sort((a, b) => b.localeCompare(a));
-      });
+      const sortedDates = computed(() =>
+        Object.keys(historyData.value).sort((a, b) => b.localeCompare(a)),
+      );
 
       const summary = computed(() => {
-        let totalSign = 0;
-        let totalRetry = 0;
-        for (const key of Object.keys(historyData.value)) {
-          const d = historyData.value[key];
-          totalSign += (d.sign || []).length;
-          totalRetry += (d.retry || []).length;
+        let sign = 0;
+        let retry = 0;
+        for (const day of Object.values(historyData.value)) {
+          sign += (day.sign || []).length;
+          retry += (day.retry || []).length;
         }
-        return { totalDays: Object.keys(historyData.value).length, totalSign, totalRetry };
+        const total = sign + retry;
+        return {
+          days: sortedDates.value.length,
+          sign,
+          retry,
+          rate: total > 0 ? Math.round((sign / total) * 100) : 100,
+        };
       });
 
-      function renderStatCard(icon, label, value, colorVar) {
-        return h('div', { style: { display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '1rem', borderRadius: '0.75rem', border: '1px solid hsl(var(--border) / 0.5)', backgroundColor: 'hsl(var(--card))' } }, [
-          IconifyIcon ? h(IconifyIcon, { icon, style: { fontSize: '1.5rem', color: `hsl(var(${colorVar}))` } }) : null,
-          h('div', {}, [
-            h('div', { style: { fontSize: '0.75rem', color: 'hsl(var(--muted-foreground))' } }, label),
-            h('div', { style: { fontSize: '1.25rem', fontWeight: 700, color: 'hsl(var(--card-foreground))' } }, String(value)),
-          ]),
+      function renderSites(items, tone) {
+        if (!items.length) return null;
+        return h('div', { class: 'plugin-signin-section' }, [
+          h(
+            'div',
+            { class: 'plugin-signin-section__head' },
+            tone === 'success'
+              ? `已签到 ${items.length} 个站点`
+              : `需重试 ${items.length} 个站点`,
+          ),
+          h(
+            'div',
+            { class: 'plugin-signin-sites' },
+            items.map((name) =>
+              h(
+                'span',
+                {
+                  key: name,
+                  class: [
+                    'plugin-signin-site',
+                    tone === 'warning' ? 'is-warning' : '',
+                  ],
+                  title: name,
+                },
+                [h('span', { class: 'plugin-signin-site__name' }, name)],
+              ),
+            ),
+          ),
         ]);
       }
 
-      function renderTag(name, colorVar) {
-        return h('span', { style: { display: 'inline-flex', alignItems: 'center', height: '1.75rem', fontSize: '0.8125rem', padding: '0 0.625rem', borderRadius: '0.375rem', backgroundColor: `hsl(var(${colorVar}) / 0.08)`, color: `hsl(var(${colorVar}))`, border: `1px solid hsl(var(${colorVar}) / 0.2)`, fontWeight: 500, whiteSpace: 'nowrap', lineHeight: 1 } }, name);
+      function renderDay(date) {
+        const record = historyData.value[date] || {};
+        const meta = dateMeta(date);
+        const names = record.names || {};
+        const sign = siteNames(record.sign, names);
+        const retry = siteNames(record.retry, names);
+        return h('div', { class: 'plugin-signin-day', key: date }, [
+          h('div', { class: 'plugin-signin-rail' }, [
+            h('span', { class: 'plugin-signin-dot' }),
+          ]),
+          h(
+            PluginUI.Card,
+            { class: 'plugin-signin-card' },
+            {
+              default: () => [
+                h('div', { class: 'plugin-signin-card__head' }, [
+                  h('div', { class: 'plugin-signin-date' }, [
+                    h('strong', { class: 'plugin-signin-date__label' }, meta.label),
+                    h('span', { class: 'plugin-signin-date__full' }, meta.full),
+                  ]),
+                  h('div', { class: 'plugin-signin-counts' }, [
+                    h(
+                      'span',
+                      { class: 'plugin-signin-count is-success' },
+                      `${sign.length} 成功`,
+                    ),
+                    h(
+                      'span',
+                      { class: 'plugin-signin-count is-warning' },
+                      `${retry.length} 重试`,
+                    ),
+                  ]),
+                ]),
+                renderSites(sign, 'success'),
+                renderSites(retry, 'warning'),
+                !sign.length && !retry.length
+                  ? h('div', { class: 'plugin-subtext' }, '当日无签到记录')
+                  : null,
+              ],
+            },
+          ),
+        ]);
       }
 
-      function renderDateCard(dateStr) {
-        const dayData = historyData.value[dateStr];
-        const namesMap = dayData.names || {};
-        const signSites = getSiteNames(dayData.sign || [], namesMap);
-        const retrySites = getSiteNames(dayData.retry || [], namesMap);
-
-        return h('div', { style: { border: '1px solid hsl(var(--border) / 0.4)', borderRadius: '0.75rem', padding: '1.25rem', backgroundColor: 'hsl(var(--card))', marginBottom: '0.75rem' } }, [
-          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', paddingBottom: '0.75rem', borderBottom: '1px solid hsl(var(--border) / 0.25)' } }, [
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: '0.5rem' } }, [
-              IconifyIcon ? h(IconifyIcon, { icon: 'lucide:calendar-days', style: { fontSize: '1rem', color: 'hsl(var(--primary))' } }) : null,
-              h('span', { style: { fontWeight: 700, fontSize: '0.9375rem', color: 'hsl(var(--card-foreground))' } }, formatDate(dateStr)),
-            ]),
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: '0.75rem', fontSize: '0.75rem' } }, [
-              h('span', { style: { display: 'flex', alignItems: 'center', gap: '0.25rem', color: 'hsl(var(--success))' } }, [
-                IconifyIcon ? h(IconifyIcon, { icon: 'lucide:check-circle-2', style: { fontSize: '0.875rem' } }) : null,
-                String(signSites.length),
+      function renderSummary() {
+        return h(
+          PluginUI.Card,
+          { class: 'plugin-signin-summary' },
+          {
+            default: () => [
+              h('div', { class: 'plugin-signin-summary__intro' }, [
+                h('span', { class: 'plugin-signin-summary__eyebrow' }, '签到概览'),
+                h(
+                  'strong',
+                  { class: 'plugin-signin-summary__title' },
+                  `${summary.value.days} 天记录`,
+                ),
               ]),
-              h('span', { style: { color: 'hsl(var(--border))' } }, '|'),
-              h('span', { style: { display: 'flex', alignItems: 'center', gap: '0.25rem', color: 'hsl(var(--warning))' } }, [
-                IconifyIcon ? h(IconifyIcon, { icon: 'lucide:alert-circle', style: { fontSize: '0.875rem' } }) : null,
-                String(retrySites.length),
+              h('div', { class: 'plugin-signin-summary__metrics' }, [
+                h('div', { class: 'plugin-signin-summary__metric' }, [
+                  h('span', { class: 'plugin-signin-summary__label' }, '累计签到'),
+                  h(
+                    'strong',
+                    { class: 'plugin-signin-summary__value is-success' },
+                    String(summary.value.sign),
+                  ),
+                ]),
+                h('div', { class: 'plugin-signin-summary__metric' }, [
+                  h('span', { class: 'plugin-signin-summary__label' }, '需重试'),
+                  h(
+                    'strong',
+                    { class: 'plugin-signin-summary__value is-warning' },
+                    String(summary.value.retry),
+                  ),
+                ]),
+                h('div', { class: 'plugin-signin-summary__metric' }, [
+                  h('span', { class: 'plugin-signin-summary__label' }, '综合成功率'),
+                  h(
+                    'strong',
+                    { class: 'plugin-signin-summary__value' },
+                    `${summary.value.rate}%`,
+                  ),
+                ]),
               ]),
-            ]),
-          ]),
-          signSites.length > 0 ? h('div', { style: { marginBottom: '0.875rem' } }, [
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: '0.375rem', marginBottom: '0.5rem' } }, [
-              IconifyIcon ? h(IconifyIcon, { icon: 'lucide:check-circle-2', style: { fontSize: '0.875rem', color: 'hsl(var(--success))' } }) : null,
-              h('span', { style: { fontSize: '0.75rem', color: 'hsl(var(--success))', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' } }, '已签到'),
-            ]),
-            h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '0.375rem' } }, signSites.map((name) => renderTag(name, 'success'))),
-          ]) : null,
-          retrySites.length > 0 ? h('div', {}, [
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: '0.375rem', marginBottom: '0.5rem' } }, [
-              IconifyIcon ? h(IconifyIcon, { icon: 'lucide:alert-triangle', style: { fontSize: '0.875rem', color: 'hsl(var(--warning))' } }) : null,
-              h('span', { style: { fontSize: '0.75rem', color: 'hsl(var(--warning))', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' } }, '需重试'),
-            ]),
-            h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '0.375rem' } }, retrySites.map((name) => renderTag(name, 'warning'))),
-          ]) : null,
-        ]);
+              h('div', { class: 'plugin-signin-summary__progress' }, [
+                h('div', { class: 'plugin-signin-summary__progress-head' }, [
+                  h('span', null, '签到成功率'),
+                  h('strong', null, `${summary.value.rate}%`),
+                ]),
+                h('div', { class: 'plugin-signin-summary__track' }, [
+                  h('div', {
+                    class: 'plugin-signin-summary__bar',
+                    style: { width: `${summary.value.rate}%` },
+                  }),
+                ]),
+              ]),
+            ],
+          },
+        );
       }
 
-      return () => {
-        const header = h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' } }, [
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: '0.5rem' } }, [
-            IconifyIcon ? h(IconifyIcon, { icon: 'lucide:history', style: { fontSize: '1.25rem', color: 'hsl(var(--primary))' } }) : null,
-            h('h2', { style: { fontSize: '1.125rem', fontWeight: 700, color: 'hsl(var(--foreground))' } }, '签到历史'),
-          ]),
-          h('button', { onClick: fetchData, style: { display: 'flex', alignItems: 'center', gap: '0.375rem', padding: '0.375rem 0.875rem', borderRadius: '0.5rem', border: '1px solid hsl(var(--border))', background: 'hsl(var(--background))', color: 'hsl(var(--foreground))', cursor: 'pointer', fontSize: '0.8125rem', fontWeight: 500 } }, [
-            IconifyIcon ? h(IconifyIcon, { icon: 'lucide:refresh-cw', style: { fontSize: '0.875rem' } }) : null,
-            '刷新',
-          ]),
-        ]);
-
-        const stats = h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.75rem', marginBottom: '1.25rem' } }, [
-          renderStatCard('lucide:calendar-days', '签到天数', summary.value.totalDays, 'primary'),
-          renderStatCard('lucide:check-circle-2', '已签到', summary.value.totalSign, 'success'),
-          renderStatCard('lucide:alert-triangle', '需重试', summary.value.totalRetry, 'warning'),
-        ]);
-
-        if (loading.value) {
-          return h('div', { style: { padding: '1.5rem' } }, [
-            header, stats,
-            h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', padding: '4rem 1rem', color: 'hsl(var(--muted-foreground))', fontSize: '0.875rem' } }, [
-              IconifyIcon ? h(IconifyIcon, { icon: 'lucide:loader-2', style: { fontSize: '1.25rem', animation: 'spin 1s linear infinite' } }) : null,
-              '加载中...',
-            ]),
-          ]);
-        }
-
-        if (sortedDates.value.length === 0) {
-          return h('div', { style: { padding: '1.5rem' } }, [
-            header,
-            h('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '5rem 1rem', color: 'hsl(var(--muted-foreground))', textAlign: 'center' } }, [
-              IconifyIcon ? h(IconifyIcon, { icon: 'lucide:calendar-x', style: { fontSize: '3rem', color: 'hsl(var(--muted-foreground) / 0.3)', marginBottom: '1rem' } }) : null,
-              h('div', { style: { fontSize: '1rem', fontWeight: 600, marginBottom: '0.375rem', color: 'hsl(var(--foreground))' } }, '暂无签到记录'),
-              h('div', { style: { fontSize: '0.8125rem' } }, '运行签到任务后，签到记录将显示在这里'),
-            ]),
-          ]);
-        }
-
-        return h('div', { style: { padding: '1.5rem' } }, [header, stats, ...sortedDates.value.map(renderDateCard)]);
-      };
+      return () =>
+        h(PluginUI.Page, null, {
+          default: () => [
+            h(
+              PageHeader,
+              {
+                title: '签到历史',
+                subtitle: '按天查看签到结果与需要重试的站点',
+              },
+              {
+                actions: () => [
+                  h(
+                    NButton,
+                    { loading: loading.value, onClick: fetchData },
+                    {
+                      icon: () =>
+                        IconifyIcon
+                          ? h(IconifyIcon, {
+                              icon: 'lucide:refresh-cw',
+                              class: 'h-4 w-4',
+                            })
+                          : null,
+                      default: () => '刷新',
+                    },
+                  ),
+                ],
+              },
+            ),
+            loading.value
+              ? h(PluginUI.State, { type: 'loading', title: '加载签到历史' })
+              : errorMsg.value
+                ? h(PluginUI.State, {
+                    type: 'error',
+                    title: '签到历史加载失败',
+                    description: errorMsg.value,
+                    onRetry: fetchData,
+                  })
+                : sortedDates.value.length === 0
+                  ? h(PluginUI.State, {
+                      type: 'empty',
+                      title: '暂无签到记录',
+                      description: '运行签到任务后，签到记录将显示在这里',
+                    })
+                  : [
+                      renderSummary(),
+                      h(
+                        'div',
+                        { class: 'plugin-signin-timeline' },
+                        sortedDates.value.map(renderDay),
+                      ),
+                    ],
+          ],
+        });
     },
   };
 

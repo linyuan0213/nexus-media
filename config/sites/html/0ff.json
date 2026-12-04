@@ -45,7 +45,9 @@
           "filters": [
             {
               "name": "querystring",
-              "args": "cat"
+              "args": [
+                "cat"
+              ]
             }
           ]
         },
@@ -94,8 +96,7 @@
           "optional": true
         },
         "date": {
-          "text": "{% if fields['date_elapsed'] or fields['date_added'] %}{{ fields['date_elapsed'] if fields['date_elapsed'] else fields['date_added'] }}{% else %}now{% endif %}"
-
+          "text": "{{ fields['date_added'] }}"
         },
         "downloadvolumefactor": {
           "case": {
@@ -116,14 +117,11 @@
           }
         },
         "free_deadline": {
-          "default_value": "{% if fields['downloadvolumefactor']==0 %}{{max_time}}{% endif%}",
-          "default_value_format": "%Y-%m-%d %H:%M:%S.%f",
-          "selector": "div > b > span[title]",
+          "selector": "font[color] > span[title]",
           "attribute": "title"
-
         },
         "tags": {
-          "selector": "div > a.torrents-tag"
+          "selector": "td:nth-child(2) > table.torrentname > tr > td:nth-child(1) > span"
         },
         "subject": {
           "selector": "td.embedded:nth-child(2) > div > div[style] > span",

@@ -413,6 +413,7 @@ class Indexer:
                 content_profile=filter_args.get("content_profile"),
                 offset=0,
                 limit=500,
+                user_id=filter_args.get("user_id"),
             )
         )
         raw_results = [self._provider_to_raw(item) for item in page.items]

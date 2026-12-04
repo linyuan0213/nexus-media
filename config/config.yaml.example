@@ -184,8 +184,16 @@ media:
   metadata_default_policy: tmdb_primary
   # 多源元数据不可用时是否回退旧 TMDB 刮削链路（默认开启）
   legacy_tmdb_fallback: true
+  # 订阅元数据定时刷新间隔（小时，0 关闭；默认 6）
+  refresh_rss_metainfo_interval: 6
   # 豆瓣 HTML 分集补全（PoW + Cookie，较慢，仅电视/动漫启用）
   douban_html_episodes: true
+  # P1 转账本灰度读：默认关闭，旧表仍是事实源
+  transfer_ledger_read: false
+  # P1 账本影子对账：只记录新旧判断差异，不改变行为
+  transfer_ledger_shadow: false
+  # 账本权威读：完成观察后再开启，开启后不再回退旧表去重
+  transfer_ledger_authoritative: false
   # 豆瓣 HTML 分集后台队列并发数（默认 1，建议保持 1 避免风控）
   douban_html_episodes_workers: 1
 
@@ -199,8 +207,8 @@ subscribe:
   batch_workers: 3
   # 【站点搜索并发】同一站点允许同时进行的搜索数，默认 1
   site_search_concurrency: 1
-  # 【站点搜索排队超时】等待站点搜索许可的秒数，超时则本轮延迟，默认 30
-  site_search_timeout: 30
+  # 【站点搜索排队超时】等待站点搜索许可的秒数，超时则本轮延迟，默认 60
+  site_search_timeout: 60
   # 【RSS 轮询间隔】：RSS 站点轮询检查间隔（秒），默认 600（10 分钟），配置为空或 0 则不启用
   rss_interval: 600
   # 【主动搜索间隔】：通过索引器主动搜索订阅的间隔（小时），配置小于 6 小时时强制为 6 小时
@@ -248,8 +256,12 @@ laboratory:
   chrome_enabled: true
   # 浏览器自动化服务地址（nexus-chrome 服务，如 http://127.0.0.1:9850）
   chrome_server_host: http://127.0.0.1:9850
-  # 浏览器自动化默认指纹画像：用户登录同步真实浏览器指纹后自动写入，全局后台流程使用
+  # 浏览器自动化默认指纹画像（已废弃，不再读取）：用户提交的指纹改为按用户绑定，
+  # 站点按 fingerprint_source 策略选择；不再全局套用最后提交者。
   chrome_fp_profile_id: ""
+  # 节点基线指纹画像（可选）：未配置时使用 nexus-chrome 内置默认身份。
+  # 站点 fingerprint_source=native（默认）或后台无用户上下文流程使用该画像。
+  chrome_native_profile_id: ""
   # 【TMDB缓存过期策略】：是否开启TMDB缓存过期策略，默认7天过期，过期缓存将被删除,  7天内访问过期时间可以被刷新
   # 【默认搜索豆瓣资源】：开启将使用豆瓣进行电影电视剧的名称搜索，否则使用TMDB的数据
   # 【精确搜索使用英文名称】：开启后对于精确搜索场景（远程搜索、订阅搜索等）将会使用英文名检索站点资源以提升匹配度，但对有些站点资源标题全是中文的则需要关闭，否则匹配不到
