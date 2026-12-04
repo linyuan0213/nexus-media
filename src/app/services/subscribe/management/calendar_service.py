@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import wait
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 import log
 from app.db.repositories.subscribe_calendar_repo_adapter import SubscribeCalendarRepositoryAdapter
 from app.domain.media_types import ProviderMediaType
+from app.domain.season import season_number
 from app.infrastructure.cache_system import get_cache_manager
+from app.infrastructure.thread import ThreadExecutor
 from app.media.metadata.gateway import MetadataContext, MetadataGateway
 from app.schemas.auth import UserContext
 
@@ -62,7 +64,7 @@ class SubscribeCalendarService:
         self._metadata_gateway = metadata_gateway
         self._calendar_event_repo = calendar_event_repo or SubscribeCalendarRepositoryAdapter()
         self._refreshing_users: set[int] = set()
-        self._refresh_executor = ThreadPoolExecutor(max_workers=1)
+        self._refresh_executor = ThreadExecutor.named("calendar_refresh", max_workers=1)
         self._episode_cache: dict[tuple[str, str, int], tuple[float, list[dict]]] = {}
         self._episode_cache_ttl = 600.0
         self._movie_cache: dict[str, tuple[float, dict | None]] = {}
@@ -129,7 +131,7 @@ class SubscribeCalendarService:
         for tv in self._subscribe.get_subscribe_tvs(user=user).values():
             if not tv.get("season"):
                 continue
-            season = int(str(tv.get("season")).replace("S", "") or 1)
+            season = season_number(tv.get("season")) or 1
             tmdbid = tv.get("tmdbid")
             provider = str(tv.get("anchor_provider") or "").strip()
             external_id = str(tv.get("anchor_external_id") or "").strip()
@@ -286,12 +288,11 @@ class SubscribeCalendarService:
         total = len(movie_items) + len(tv_items)
         complete = True
         if total:
-            executor = ThreadPoolExecutor(max_workers=min(12, total))
+            executor = ThreadExecutor.named("calendar_events", max_workers=12)
             futures = [executor.submit(self._movie_events, movie, user) for movie in movie_items]
             futures.extend(executor.submit(self._tv_events, tv, user) for tv in tv_items)
             done, pending = wait(futures, timeout=30.0)
             # 关键：不能 wait=True 退出，否则慢 provider 会继续阻塞 HTTP 响应。
-            executor.shutdown(wait=False, cancel_futures=False)
             complete = not pending
             for future in done:
                 try:

@@ -28,6 +28,7 @@ from app.infrastructure.chrome.challenge import is_challenge
 from app.infrastructure.http.auth import CookieAuth
 from app.infrastructure.http.client import HttpClient
 from app.infrastructure.http.config import HttpClientConfig
+from app.services.browser_identity_service import resolve_local_site_request_headers
 from app.sites.config.runtime_config import ProfileRouter
 from app.sites.config.site_definition import SiteDefinition
 from app.sites.config.site_profile import profile_user_config
@@ -403,7 +404,7 @@ class SiteEngine:
         if isinstance(extracted, (int, float)):
             try:
                 return extracted == float(expected)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 return str(extracted) == expected
         return str(extracted) == expected
 
@@ -449,7 +450,7 @@ class SiteEngine:
             numeric = float(str(value).strip())
             ts = numeric / 1000.0 if numeric > 1e12 else numeric
             return datetime.fromtimestamp(ts, tz=timezone.utc)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             parsed = dateutil.parser.parse(str(value))
             if parsed.tzinfo is None:
                 # naive 视为服务器本地时间
@@ -902,6 +903,7 @@ class SiteEngine:
                 text2, final2 = _request(
                     build_browser_mode(
                         site_info={
+                            **user_config,
                             "chrome": True,
                             "ua": ua,
                             "browser_render": True,
@@ -913,6 +915,7 @@ class SiteEngine:
                         ),
                         proxy_url=proxy_url,
                         render_html=True,
+                        identity=user_config.get("_browser_identity"),
                     )
                 )
                 if text2 is not None:
@@ -1105,7 +1108,18 @@ class SiteEngine:
         return auth_headers.build_auth(self, site, user_config, api=api)
 
     def _build_headers(self, site, user_config, api=None):
-        return auth_headers.build_headers(self, site, user_config, api=api)
+        headers = auth_headers.build_headers(self, site, user_config, api=api)
+        try:
+            headers.update(
+                resolve_local_site_request_headers(
+                    user_config,
+                    user_id=user_config.get("user_id"),
+                    site_type="api" if api else "html",
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.debug(f"[SiteEngine]同步直连指纹请求头失败: {exc}")
+        return headers
 
     def _resolve_auth_token(self, site, user_config, token_type):
         return auth_headers.resolve_auth_token(self, site, user_config, token_type)

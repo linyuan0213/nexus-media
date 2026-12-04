@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Any
 
+from app.domain.season import season_label
+
 # ---------------------------------------------------------------------------
 # 媒体相关
 # ---------------------------------------------------------------------------
@@ -21,19 +23,26 @@ class MediaTransferFinishedPayload:
 
 @dataclass(frozen=True)
 class MediaEpisodeTransferredPayload:
-    """单集转移完成事件负载（驱动订阅进度更新）"""
+    """单集转移完成事件负载（驱动订阅进度更新）.
+
+    季/集均为数值；``season`` 仅为日志/兼容提供的显示属性。
+    """
 
     tmdb_id: str
     title: str
-    season: str
     episodes: list[int]
     total_episodes: int
+    season_number: int | None = None
     media_type: str | None = None
     anchor_provider: str | None = None
     anchor_external_id: str | None = None
     identity_id: str | None = None
     content_profile: str | None = None
     user_id: int | None = None
+
+    @property
+    def season(self) -> str:
+        return season_label(self.season_number)
 
 
 @dataclass(frozen=True)

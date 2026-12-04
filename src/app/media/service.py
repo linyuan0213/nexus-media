@@ -2,6 +2,7 @@ import copy
 import difflib
 import os
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from types import SimpleNamespace
 
@@ -753,9 +754,20 @@ class MediaService:
             return results
 
         max_workers = min(len(groups), 8)
+        # 同标题/年份/类型的大量集数组只查一次外部元数据，避免 One Piece
+        # 这类几十个季包重复请求 TMDB。
+        lookup_cache: dict[tuple[str, bool, str, str], LookupResult | None] = {}
+        cache_lock = threading.Lock()
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             future_to_key = {
-                executor.submit(self._identify_group, group, language): group["_cache_key"] for group in groups
+                executor.submit(
+                    self._identify_group,
+                    group,
+                    language,
+                    lookup_cache,
+                    cache_lock,
+                ): group["_cache_key"]
+                for group in groups
             }
             for future in as_completed(future_to_key):
                 key = future_to_key[future]
@@ -804,7 +816,13 @@ class MediaService:
 
         return results
 
-    def _identify_group(self, group: dict, language: str | None) -> tuple:
+    def _identify_group(
+        self,
+        group: dict,
+        language: str | None,
+        lookup_cache: dict[tuple[str, bool, str, str], LookupResult | None] | None = None,
+        cache_lock: threading.Lock | None = None,
+    ) -> tuple:
         """单组识别：按序尝试名称候选，返回 (IdentifyStatus, MediaInfo)"""
         seasons = group.get("seasons") or []
         episodes = group.get("episodes") or []
@@ -836,14 +854,30 @@ class MediaService:
                 type=group.get("type"),
                 org_string=group.get("title") or "",
             )
-            try:
-                looked_up = self._lookup.lookup(query, language=language or "")
-            except HttpRateLimitError as err:
-                log.warn(f"[MediaService]组识别被限流: {group.get('cn_name') or name}, {err}")
-                return IdentifyStatus.ERROR, info
-            except Exception as err:
-                log.error(f"[MediaService]组识别出错: {name}, {err}")
-                return IdentifyStatus.ERROR, info
+            cache_key = (
+                name,
+                is_cn,
+                str(group.get("year") or ""),
+                str(group.get("type") or ""),
+            )
+            looked_up = None
+            cache_hit = False
+            if lookup_cache is not None and cache_lock is not None:
+                with cache_lock:
+                    cache_hit = cache_key in lookup_cache
+                    looked_up = lookup_cache.get(cache_key)
+            if not cache_hit:
+                try:
+                    looked_up = self._lookup.lookup(query, language=language or "")
+                except HttpRateLimitError as err:
+                    log.warn(f"[MediaService]组识别被限流: {group.get('cn_name') or name}, {err}")
+                    return IdentifyStatus.ERROR, info
+                except Exception as err:
+                    log.error(f"[MediaService]组识别出错: {name}, {err}")
+                    return IdentifyStatus.ERROR, info
+                if lookup_cache is not None and cache_lock is not None:
+                    with cache_lock:
+                        lookup_cache[cache_key] = looked_up
             if looked_up and looked_up.tmdb_id:
                 hits.append((name, looked_up))
                 # 已命中搜索目标时无需再查其余别名/噪声名称（如发布组缩写）。
@@ -1432,8 +1466,9 @@ class MediaService:
             or info.begin_season is None
         ):
             return
-        # 已映射成功则跳过（begin_season != seeds_season 说明 remap 已生效）
-        if info.seeds_season and info.begin_season != info.seeds_season:
+        # 已映射成功则跳过：seeds_* 只在映射发生时写入，即使规范季号与种子季号相同
+        # （如 S23E1177 → S23E22）也必须用 seeds_episode 判断，避免二次 remap。
+        if info.seeds_season is not None or info.seeds_episode is not None:
             return
         mapped = self._episode_remapper.remap(
             int(info.tmdb_id), info.begin_season, info.begin_episode, info.end_episode

@@ -30,6 +30,7 @@ from app.domain.interfaces.rss_repo import (
 from app.domain.lifecycle import LifecycleStage, LifecycleStatus
 from app.domain.media_ref import media_series_scope_key
 from app.domain.media_types import ProviderMediaType
+from app.domain.season import season_number
 from app.infrastructure.cache_system import get_cache_manager
 from app.media import MediaService, meta_info
 from app.media.metadata.gateway import MetadataContext, MetadataGateway
@@ -190,14 +191,14 @@ class BaseSearchStrategy:
         """订阅搜索每轮处理上限（subscribe.batch_limit，默认 20）."""
         try:
             return max(1, int((settings.get("subscribe") or {}).get("batch_limit") or _SUBSCRIBE_BATCH_DEFAULT))
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             return _SUBSCRIBE_BATCH_DEFAULT
 
     def _get_batch_workers(self) -> int:
         """订阅搜索并发上限；站点配额低时应调小（如 M-Team 5/min 建议 2）."""
         try:
             value = int((settings.get("subscribe") or {}).get("batch_workers") or 3)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             value = 3
         return max(1, min(value, 10))
 
@@ -518,7 +519,7 @@ class BaseSearchStrategy:
                 media_info.user_id = rss_info.get("user_id")
                 season = 1
                 if rss_info.get("season"):
-                    season = int(str(rss_info.get("season")).replace("S", ""))
+                    season = season_number(rss_info.get("season")) or 1
                 media_info.begin_season = season
                 media_info.rssid = rid
                 # 订阅类型统一由画像+身份决定：动漫订阅必须落 ANIME，否则会进电视剧库。
@@ -554,10 +555,11 @@ class BaseSearchStrategy:
                         new_total = 0
                         try:
                             if media_info.provider_data and self._metadata_gateway is not None:
+                                ref = media_info.get_media_ref()
                                 new_total = self._metadata_gateway.resolve_season_episode_count(
                                     context=self._metadata_context(media_info),
-                                    provider="tmdb",
-                                    external_id=str(media_info.tmdb_id or ""),
+                                    provider=ref.provider if ref is not None else "tmdb",
+                                    external_id=str(ref.external_id if ref is not None else (media_info.tmdb_id or "")),
                                     title=str(name_val or media_info.title or ""),
                                     year=str(media_info.year or year_val or "") or None,
                                     media_type=media_info.type or ProviderMediaType.SERIES,

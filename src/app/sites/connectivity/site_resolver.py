@@ -8,6 +8,7 @@ from datetime import datetime
 
 from app.infrastructure.chrome.challenge import is_challenge
 from app.infrastructure.http import CookieAuth, HttpClient, HttpClientConfig
+from app.services.browser_identity_service import resolve_site_identity
 from app.sites.engine import SiteEngine
 from app.sites.site_cache import SiteCache
 from app.sites.utils import is_logged_in
@@ -27,9 +28,10 @@ class SiteResolver:
         self._cache = cache
         self._site_engine = site_engine
 
-    def test_connection(self, site_id: int | str) -> tuple[bool, str, float]:
+    def test_connection(self, site_id: int | str, user_id: int | None = None) -> tuple[bool, str, float]:
         """测试站点连通性.
 
+        :param user_id: 当前操作者（用于 source=user 的指纹画像解析）
         :return: (是否连通, 错误信息, 耗时秒数)
         """
         site_info = self._cache.get_sites(siteid=site_id)
@@ -47,6 +49,7 @@ class SiteResolver:
         site_url = StringUtils.get_base_url(site_info.get("signurl") or site_info.get("rssurl"))
         if not site_url:
             return False, "未配置站点地址", 0.0
+        identity = resolve_site_identity(site_info, user_id=user_id) if site_info.get("chrome") else None
 
         # 公开站点
         if is_public:
@@ -59,6 +62,8 @@ class SiteResolver:
                     site_info=site_info,
                     site_key=browser_site_key(site_info, site_url),
                     proxy_url=proxy_url,
+                    user_id=user_id,
+                    identity=identity,
                 )
                 if site_info.get("chrome")
                 else None
@@ -123,6 +128,13 @@ class SiteResolver:
                 "chrome": bool(site_info.get("chrome")),
                 "browser_persistent": bool(site_info.get("browser_persistent")),
                 "browser_render": bool(site_info.get("browser_render")),
+                "fingerprint_source": site_info.get("fingerprint_source", "native"),
+                "fingerprint_profile_id": site_info.get("fingerprint_profile_id", ""),
+                "fingerprint_allow_simulated": bool(site_info.get("fingerprint_allow_simulated", False)),
+                "fingerprint_on_incompatible": site_info.get("fingerprint_on_incompatible", "fallback_native"),
+                "note": site_info.get("note") or {},
+                "_browser_identity": identity,
+                "user_id": user_id,
             }
             return self._site_engine.test_connection(site_url, user_config)
 
@@ -133,6 +145,8 @@ class SiteResolver:
             site_info=site_info,
             site_key=browser_site_key(site_info, site_url),
             proxy_url=proxy_url,
+            user_id=user_id,
+            identity=identity,
         )
         res = HttpClient(
             config=HttpClientConfig(proxy_url=proxy_url, browser=browser),

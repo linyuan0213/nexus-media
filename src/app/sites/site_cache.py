@@ -9,6 +9,7 @@
 import log
 from app.db.repositories.indexer_site_config_repo_adapter import IndexerSiteConfigRepositoryAdapter
 from app.db.repositories.site_repo_adapter import SiteRepositoryAdapter
+from app.domain.browser_identity import FingerprintPolicy
 from app.domain.entities.site import SiteEntity
 from app.domain.enums import SiteUseType
 from app.domain.interfaces.site_repo import ISiteRepository
@@ -143,6 +144,7 @@ class SiteCache:
     def _build_site_info(self, entity, api_credentials: dict | None = None) -> dict:
         """将 SiteEntity 转换为与旧 Sites 兼容的 dict 格式."""
         note = entity.note or {}
+        fingerprint_policy = FingerprintPolicy.from_site_info(note)
         # 新表优先；NOTE 仅作为旧数据兼容回退
         api_credentials = api_credentials or note.get("api_credentials") or {}
         site_rssurl = entity.rss_url
@@ -209,6 +211,10 @@ class SiteCache:
             "parse": bool(note.get("parse")),
             "unread_msg_notify": bool(note.get("message")),
             "chrome": bool(note.get("chrome")),
+            "fingerprint_source": fingerprint_policy.source,
+            "fingerprint_profile_id": fingerprint_policy.profile_id,
+            "fingerprint_allow_simulated": fingerprint_policy.allow_simulated,
+            "fingerprint_on_incompatible": fingerprint_policy.on_incompatible,
             "browser_persistent": bool(note.get("browser_persistent")),
             "proxy": bool(note.get("proxy")),
             "subtitle": bool(note.get("subtitle")),

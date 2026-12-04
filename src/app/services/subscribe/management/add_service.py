@@ -10,6 +10,7 @@ import log
 from app.domain.entities.rss import SubscribeState
 from app.domain.enums import SubscribeType, SystemConfigKey
 from app.domain.media_types import ProviderMediaType
+from app.domain.season import season_number
 from app.events import Event
 from app.events.constants import SUBSCRIBE_ADD
 from app.events.payloads import SubscribeAddPayload
@@ -111,16 +112,6 @@ def _split_provider_ref(value: Any) -> tuple[str, str] | None:
         "tmdb": "tmdb",
     }
     return aliases.get(provider, provider), external_id
-
-
-def _season_number(value, default: int = 0) -> int:
-    text = str(value or "").strip()
-    if text.upper().startswith("S"):
-        text = text[1:]
-    try:
-        return int(text)
-    except (TypeError, ValueError):
-        return default
 
 
 def _preferred_profile_poster(
@@ -367,7 +358,7 @@ class SubscribeAddService:
         extra = record.get("extra") or {}
         # 豆瓣等“一季一个条目”的来源，该条目自身只有一季，季号固定为 1；
         # 标题里的“第二季”只是条目标题，不作为订阅季号，避免生成第2季空目录。
-        season_number = _season_number(season, 1)
+        season_no = season_number(season) or 1
         total_episodes = (
             record.get("episode_count")
             or extra.get("bangumi.eps")
@@ -377,12 +368,12 @@ class SubscribeAddService:
         for item in record.get("seasons") or []:
             if not isinstance(item, dict):
                 continue
-            if int(item.get("season_number") or -1) == season_number:
+            if int(item.get("season_number") or -1) == season_no:
                 total_episodes = item.get("episode_count") or total_episodes
                 break
         if str(total_episodes or "").isdigit():
             media_info.total_episodes = int(str(total_episodes))
-        media_info.begin_season = season_number
+        media_info.begin_season = season_no
         media_info.content_profile = content_profile or record.get("content_profile") or "default"
         return media_info
 
@@ -569,7 +560,7 @@ class SubscribeAddService:
                         allow_private=allow_private,
                         permissions=permissions,
                         media_type=mtype,
-                        season=int(str(season)) if str(season or "").isdigit() else None,
+                        season=season_number(season),
                     )
                 if media_info is not None:
                     media_info.tmdb_id = provider_ref[1] if provider_ref[0] == "tmdb" else ""
@@ -687,7 +678,7 @@ class SubscribeAddService:
                             title=str(media_info.title or name or ""),
                             year=str(media_info.year or year or "") or None,
                             media_type=mtype,
-                            season=_season_number(season),
+                            season=season_number(season) or 1,
                             content_profile=str(content_profile or "default"),
                             allow_private=allow_private,
                             permissions=permissions,
@@ -716,7 +707,7 @@ class SubscribeAddService:
                                 title=str(name or media_info.title or ""),
                                 year=str(media_info.year or year or "") or None,
                                 media_type=mtype,
-                                season=_season_number(season, 1),
+                                season=(season_number(season) or 1),
                                 content_profile=str(content_profile or "default"),
                                 allow_private=allow_private,
                                 permissions=permissions,
@@ -725,7 +716,7 @@ class SubscribeAddService:
                             log.warn(f"[SubscribeAdd]解析季集数失败 {name} S{season}: {exc}")
                 if not total_episode and media_info.provider_data:
                     return 3, f"第{season}季获取剧集数失败，请确认该季是否存在", media_info
-                media_info.begin_season = _season_number(season, 0)
+                media_info.begin_season = season_number(season) or 0
                 media_info.total_episodes = int(total_episode or 0)
                 series_key = None
                 if mtype in (ProviderMediaType.SERIES, ProviderMediaType.ANIME):
@@ -783,7 +774,7 @@ class SubscribeAddService:
                 if ref is not None or identity_id:
                     continue_ep = 0
                     sub_start = int(current_ep) if current_ep and str(current_ep).isdigit() else 1
-                    season_no = _season_number(season, 1)
+                    season_no = season_number(season) or 1
                     media_type = str(media_info.type.value) if media_info.type else None
                     identity_ref = f"id:{identity_id}" if identity_id else ""
                     provider_ref = f"{ref.provider}:{ref.external_id}" if ref is not None else ""
@@ -922,7 +913,7 @@ class SubscribeAddService:
             if year:
                 media_info.year = str(year)
             if season and not getattr(media_info, "series_key", None):
-                media_info.begin_season = _season_number(season)
+                media_info.begin_season = season_number(season) or 0
             if mtype == ProviderMediaType.MOVIE:
                 identity_fields = self._identity_fields(
                     media_info,
@@ -1019,6 +1010,13 @@ class SubscribeAddService:
                     ),
                 ),
             )
+            # 通知必须使用最终落库的锚点/策略，而不是用户点击时的 TMDB 来源。
+            if identity_fields:
+                media_info.identity_id = identity_fields.get("identity_id") or getattr(media_info, "identity_id", None)
+                media_info.anchor_provider = identity_fields.get("anchor_provider") or ""
+                media_info.anchor_external_id = identity_fields.get("anchor_external_id") or ""
+                media_info.content_profile = identity_fields.get("content_profile") or ""
+                setattr(media_info, "metadata_policy", identity_fields.get("metadata_policy") or "")
             self._message.send_subscribe_success_message(
                 in_from=cast(SubscribeType, in_from or SubscribeType.Manual),
                 media_info=media_info,

@@ -85,7 +85,7 @@ class TransferHistoryService:
         if self._poster_resolver and tmdbid:
             try:
                 key = f"tmdb:{int(tmdbid)}"
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 key = ""
             if key:
                 if key not in self._poster_memo:
@@ -244,9 +244,9 @@ class TransferHistoryService:
         self._cache.set(cache_key, dto, ttl=self._cache_ttl)
         return dto
 
-    def get_transfer_statistics(self, days=90) -> dict:
+    def get_transfer_statistics(self, days=90, scope: str | None = None) -> dict:
         """获取转移统计（带缓存）"""
-        cache_key = self._cache_key("stats", days)
+        cache_key = self._cache_key("stats", days, scope or "lifecycle")
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached

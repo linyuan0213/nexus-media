@@ -290,7 +290,7 @@ class BatchIdentifier:
                 pending.append(g)
                 stats["external_pending"] += 1
                 continue
-            self._apply_result(key, result)
+            self._apply_result(key, result, g)
             if result.status == IdentifyStatus.HIT:
                 stats["local_hit"] += 1
             elif result.status == IdentifyStatus.NOT_FOUND:
@@ -309,7 +309,7 @@ class BatchIdentifier:
         for g in pending:
             result = ext_results.get(g["_cache_key"])
             if result:
-                self._apply_result(g["_cache_key"], result)
+                self._apply_result(g["_cache_key"], result, g)
                 if result.status == IdentifyStatus.HIT:
                     stats["external_hit"] += 1
                 else:
@@ -317,7 +317,9 @@ class BatchIdentifier:
                 log.info(f"[BatchIdentifier]{g['title'][:50]} [{result.reason}] confidence={result.confidence:.2f}")
         log.info(f"[BatchIdentifier]识别完成: {stats}")
 
-    def _apply_result(self, key: str, result) -> None:
+    def _apply_result(self, key: str, result, group: dict | None = None) -> None:
+        if result.status in (IdentifyStatus.HIT, IdentifyStatus.NOT_FOUND) and result.media_info:
+            pass
         if result.status == IdentifyStatus.HIT and result.media_info:
             # 置信度透传：ResolveResult.confidence → 缓存 MediaInfo
             result.media_info.confidence = result.confidence

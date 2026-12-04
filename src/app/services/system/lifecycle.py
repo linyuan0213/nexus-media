@@ -57,6 +57,13 @@ class SchedulerService:
     负责启动各种后台服务（下载转移、目录同步、RSS下载、订阅搜索）
     """
 
+    SUPPORTED_COMMANDS: tuple[tuple[str, str], ...] = (
+        ("subscription_monitor", "订阅监控"),
+        ("pttransfer", "下载文件转移"),
+        ("auto_remove", "自动删种"),
+        ("sync", "目录同步"),
+    )
+
     def __init__(
         self,
         downloader: DownloaderCore | None = None,
@@ -79,6 +86,7 @@ class SchedulerService:
                 "pttransfer": self._downloader.transfer if self._downloader else lambda: None,
                 "sync": self._sync.transfer_sync if self._sync else lambda: None,
                 "subscription_monitor": self._subscription_monitor.run if self._subscription_monitor else lambda: None,
+                "auto_remove": self._torrent_remover.auto_remove_torrents if self._torrent_remover else lambda: None,
                 # 消息命令兼容映射
                 "/ptt": self._downloader.transfer if self._downloader else lambda: None,
                 "/ptr": self._torrent_remover.auto_remove_torrents if self._torrent_remover else lambda: None,
@@ -86,6 +94,10 @@ class SchedulerService:
                 "/sub": self._subscription_monitor.run if self._subscription_monitor else lambda: None,
             }
         return self._commands
+
+    def supported_commands(self) -> list[dict[str, str]]:
+        """返回调度器真实支持的命令，供服务面板展示."""
+        return [{"id": command_id, "name": name} for command_id, name in self.SUPPORTED_COMMANDS]
 
     def start_service(self, item: str) -> str:
         """启动指定服务，失败时抛出异常"""
@@ -150,10 +162,30 @@ class SystemLifecycleService:
         self._plugin_market_service = plugin_market_service
         self._scrape_queue_service = scrape_queue_service
         self._transfer_queue_service = transfer_queue_service
+        self._scheduler_commands: SchedulerService | None = None
 
     @property
     def subscription_monitor(self) -> SubscriptionMonitor | None:
         return self._subscription_monitor
+
+    @property
+    def scheduler_commands(self) -> SchedulerService:
+        """按需构造命令执行器，复用生命周期中已装配的服务实例."""
+        if self._scheduler_commands is None:
+            self._scheduler_commands = SchedulerService(
+                downloader=self._downloader,
+                sync=self._sync,
+                thread_executor=self._thread_executor,
+                torrent_remover=self._torrent_remover,
+                subscription_monitor=self._subscription_monitor,
+            )
+        return self._scheduler_commands
+
+    def supported_scheduler_commands(self) -> list[dict[str, str]]:
+        return self.scheduler_commands.supported_commands()
+
+    def run_scheduler_command(self, item: str) -> str:
+        return self.scheduler_commands.start_service(item)
 
     def start_scheduler(self) -> bool:
         """提前启动调度器，供插件加载阶段注册定时任务。

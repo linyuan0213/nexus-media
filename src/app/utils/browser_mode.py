@@ -90,6 +90,8 @@ def build_browser_mode(
     render_html: bool | None = None,
     server_url: str | None = None,
     fp_profile_id: str | None = None,
+    user_id: int | None = None,
+    identity: object | None = None,
 ) -> BrowserModeConfig | None:
     """从站点运行时配置构造浏览器模式配置.
 
@@ -98,6 +100,14 @@ def build_browser_mode(
     未显式传入时回退到系统配置的默认指纹（实验室 chrome_fp_profile_id），
     供全局后台流程（站点定时刷新 / RSS 自动化等无用户上下文场景）使用.
     """
+    del user_id
+    if identity is not None:
+        fp_profile_id = (
+            str(
+                getattr(identity, "fp_profile_id", None) or getattr(identity, "profile_id", None) or fp_profile_id or ""
+            )
+            or None
+        )
     host = server_url
     if not host:
         host = get_chrome_server_url()

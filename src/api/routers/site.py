@@ -86,6 +86,11 @@ class SiteUpdateRequest(BaseModel):
     site_headers: str | None = None
     site_note: str | None = None
     site_include: str | None = None
+    # 指纹策略（默认 native）：native 节点基线 / user 用户绑定画像 / fixed 指定画像
+    fingerprint_source: str | None = None
+    fingerprint_profile_id: str | None = None
+    fingerprint_allow_simulated: bool | None = None
+    fingerprint_on_incompatible: str | None = None
     rss_enable: bool | None = None
     brush_enable: bool | None = None
     statistic_enable: bool | None = None
@@ -468,7 +473,7 @@ def test_site(
     user: str = Depends(require_permission("site:manage")),
     svc: SiteService = Depends(get_site_service),
 ):
-    dto = svc.test_site(req.id or "")
+    dto = svc.test_site(req.id or "", user_id=getattr(user, "user_id", None))
     if dto.code == 0:
         return success(message=dto.msg, time=dto.times)
     return fail(code=ErrorCode.SITE_REQUEST_FAILED, msg=dto.msg, time=dto.times)
@@ -480,7 +485,7 @@ def test_sites_batch(
     user: str = Depends(require_permission("site:manage")),
     svc: SiteService = Depends(get_site_service),
 ):
-    results = svc.test_sites_batch(req.ids or [])
+    results = svc.test_sites_batch(req.ids or [], user_id=getattr(user, "user_id", None))
     return success(data=results)
 
 
@@ -571,7 +576,7 @@ def get_site_api_credentials(
 ):
     try:
         return success(data=svc.get_site_api_credentials(int(req.id)))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return fail(msg="无效的站点 id")
 
 

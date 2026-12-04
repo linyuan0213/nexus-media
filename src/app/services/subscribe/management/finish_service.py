@@ -1,19 +1,20 @@
 """Subscribe finish service - 完成订阅."""
 
-import re
 from typing import Any
 
 import log
 from app.domain.lifecycle import LifecycleStatus
+from app.domain.media_ref import concrete_provider
 from app.domain.media_type_utils import ProviderMediaTypeMapper
 from app.domain.media_types import ProviderMediaType
+from app.domain.season import season_number
 from app.events import Event
 from app.events.constants import SUBSCRIBE_FINISHED
 from app.events.payloads import SubscribeFinishedPayload
 from app.infrastructure.distributed_lock.lock_manager import get_lock_manager
 from app.media import MediaInfo
 from app.services.lifecycle_service import LifecycleProjector
-from app.services.subscribe.management.utils import tv_filter_signature
+from app.services.subscribe.management.utils import parse_rss_desc, tv_filter_signature
 
 
 def _row_ref(row: Any) -> str:
@@ -44,6 +45,16 @@ def _history_scope(row: Any) -> dict[str, Any]:
     }
 
 
+def _resolve_row_season(row: Any) -> int | None:
+    """从 ORM 行/领域实体读取季号；旧数据回落字符串解析."""
+    value = getattr(row, "SEASON_NUMBER", None)
+    if value is None:
+        value = getattr(row, "season_number", None)
+    if value is None:
+        value = season_number(getattr(row, "SEASON", None) or getattr(row, "season", None))
+    return int(value) if value is not None else None
+
+
 def _record_subscription_completed(row: Any, rssid: int, media_type: str = "tv") -> None:
     identity_id = str(getattr(row, "IDENTITY_ID", "") or "")
     if not identity_id:
@@ -51,8 +62,10 @@ def _record_subscription_completed(row: Any, rssid: int, media_type: str = "tv")
     profile = str(getattr(row, "CONTENT_PROFILE", "") or "default")
     if profile == "anime":
         media_type = "anime"
-    match = re.search(r"\d+", str(getattr(row, "SEASON", "") or ""))
-    season = int(match.group()) if match else 0
+    season = _resolve_row_season(row) or 0
+    desc = getattr(row, "DESC", "")
+    note = parse_rss_desc(desc) if isinstance(desc, str) and desc.strip() else {}
+    real_source = str(note.get("source_provider") or "").strip() if isinstance(note, dict) else ""
     try:
         LifecycleProjector().record_subscription_outcome(
             identity_id=identity_id,
@@ -64,7 +77,13 @@ def _record_subscription_completed(row: Any, rssid: int, media_type: str = "tv")
             title=getattr(row, "NAME", None),
             year=getattr(row, "YEAR", None),
             poster=getattr(row, "IMAGE", None),
-            source_provider=getattr(row, "ANCHOR_PROVIDER", None) or getattr(row, "PROVIDER", None),
+            source_provider=concrete_provider(
+                real_source,
+                getattr(row, "ANCHOR_PROVIDER", None),
+                getattr(row, "PROVIDER", None),
+            )
+            or getattr(row, "ANCHOR_PROVIDER", None)
+            or getattr(row, "PROVIDER", None),
             content_profile=profile,
             user_id=getattr(row, "USER_ID", None),
             message="订阅已完成",
@@ -94,15 +113,15 @@ class SubscribeFinishService:
             log.debug(f"[Subscribe]查询兄弟订阅失败: {e}")
             return
         primary_ref = _row_ref(primary_row)
-        season = str(getattr(primary_row, "SEASON", None) or getattr(primary_row, "season", "") or "")
+        season = _resolve_row_season(primary_row)
         primary_sig = tv_filter_signature(primary_row)
         for row in siblings:
             sid = getattr(row, "ID", None) or getattr(row, "id", None)
             if not sid or str(sid) == str(getattr(primary_row, "ID", "") or getattr(primary_row, "id", "")):
                 continue
             row_ref = _row_ref(row)
-            row_season = str(getattr(row, "SEASON", None) or getattr(row, "season", "") or "")
-            if row_ref != primary_ref or (season and row_season != season):
+            row_season = _resolve_row_season(row)
+            if row_ref != primary_ref or (season is not None and row_season != season):
                 continue
             if getattr(row, "OVER_EDITION", None) or getattr(row, "over_edition", False):
                 continue
@@ -144,7 +163,9 @@ class SubscribeFinishService:
                 **_history_scope(row),
             )
             _record_subscription_completed(row, rssid, "movie")
-            delete_subscribe_fn(mtype=ProviderMediaType.MOVIE, rssid=rssid)
+            if not delete_subscribe_fn(mtype=ProviderMediaType.MOVIE, rssid=rssid):
+                # 历史已写入但活动订阅仍在：按 rssid 再清理一次，避免出现“已入库仍监控中”。
+                self._movie_repo.delete(rssid=rssid)
         else:
             rss = self._tv_repo.get_all(rssid=rssid)
             if not rss:
@@ -163,12 +184,13 @@ class SubscribeFinishService:
             current_profile = str(getattr(media, "content_profile", "") or "")
             if not current_profile or current_profile == "default":
                 media.content_profile = str(getattr(row, "CONTENT_PROFILE", None) or "default")
+            row_season = _resolve_row_season(row)
             self._history_repo.upsert(
                 rssid=rssid,
                 rtype=rtype,
                 name=row.NAME,
                 year=row.YEAR,
-                season=row.SEASON,
+                season=row_season,
                 tmdbid=row.TMDBID if _row_ref(row).startswith("tmdb:") else "",
                 image=media.get_poster_image() or image,
                 desc=media.overview,
@@ -178,7 +200,8 @@ class SubscribeFinishService:
                 **_history_scope(row),
             )
             _record_subscription_completed(row, rssid, "tv")
-            delete_subscribe_fn(mtype=ProviderMediaType.SERIES, rssid=rssid)
+            if not delete_subscribe_fn(mtype=ProviderMediaType.SERIES, rssid=rssid):
+                self._tv_repo.delete(rssid=rssid)
             self._finish_sibling_tvs(row, media, delete_subscribe_fn)
 
         # 仅洗版订阅完成后清理下载历史（允许后续升级重下）；
@@ -244,9 +267,9 @@ class SubscribeFinishService:
             owner_user_id = getattr(row, "USER_ID", None)
             media.poster_path = str(getattr(row, "IMAGE", "") or "")
             media.user_id = owner_user_id
-            season_str = str(row.SEASON).strip() if row.SEASON is not None else ""
-            if season_str.isdigit():
-                media.begin_season = int(season_str)
+            row_season = _resolve_row_season(row)
+            if row_season is not None:
+                media.begin_season = int(row_season)
             media.over_edition = bool(row.OVER_EDITION)
             media.content_profile = row_profile or "default"
             media.anchor_provider = getattr(row, "ANCHOR_PROVIDER", None)
@@ -267,7 +290,7 @@ class SubscribeFinishService:
                 rtype=ProviderMediaTypeMapper.to_tmdb(resolved_type),
                 name=row.NAME,
                 year=row.YEAR,
-                season=row.SEASON,
+                season=row_season,
                 tmdbid=row.TMDBID if _row_ref(row).startswith("tmdb:") else "",
                 image=row.IMAGE,
                 desc=row.DESC,
@@ -351,7 +374,8 @@ class SubscribeFinishService:
                 **_history_scope(row),
             )
             _record_subscription_completed(row, rssid, "movie")
-            delete_subscribe_fn(mtype=ProviderMediaType.MOVIE, rssid=rssid)
+            if not delete_subscribe_fn(mtype=ProviderMediaType.MOVIE, rssid=rssid):
+                self._movie_repo.delete(rssid=rssid)
             # 仅洗版电影完成后清理下载历史（允许后续升级重下），优先按多元身份清理。
             if self._download_repo and over_edition:
                 identity_id = str(getattr(row, "IDENTITY_ID", "") or "")

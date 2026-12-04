@@ -1,15 +1,17 @@
 """Subscribe query service - 订阅查询与删除."""
 
-import re
 from datetime import date
 from typing import Any
 
 import log
 from app.core.constants import ANIME_GENREIDS
+from app.db.repositories.episode_progress import season_episode_numbers
+from app.db.repositories.lifecycle_repository import LifecycleRepository
 from app.db.repositories.media_identity_repository import MediaIdentityRepository
 from app.db.repositories.media_series_repository import MediaSeriesRepository
 from app.domain.entities.custom_rss import custom_rss_id
 from app.domain.media_types import ProviderMediaType
+from app.domain.season import season_number, season_numbers
 from app.media.display_image_policy import transform_display_image
 from app.media.metadata.gateway import MetadataGateway
 from app.schemas.auth import UserContext
@@ -145,6 +147,7 @@ class SubscribeQueryService:
         sites,
         indexer_service,
         user_repo=None,
+        transfer_history_manager=None,
         *,
         metadata_gateway: MetadataGateway,
     ):
@@ -155,7 +158,25 @@ class SubscribeQueryService:
         self._sites = sites
         self._indexer_service = indexer_service
         self._user_repo = user_repo
+        self._lifecycle_repo = LifecycleRepository()
+        self._transfer_history_manager = transfer_history_manager
         self._metadata_gateway = metadata_gateway
+
+    def _metadata_link(self, provider, external_id, media_type, metadata_ref=None) -> str:
+        if not self._metadata_gateway:
+            return ""
+        provider_value = str(provider or "").strip()
+        external_value = str(external_id or "").strip()
+        if (not provider_value or not external_value) and metadata_ref:
+            parts = str(metadata_ref).split(":", 1)
+            if len(parts) == 2:
+                provider_value, external_value = parts
+        if not provider_value or not external_value:
+            return ""
+        try:
+            return self._metadata_gateway.provider_detail_url(provider_value, external_value, media_type) or ""
+        except Exception:  # noqa: BLE001
+            return ""
 
     def _usernames(self, rows) -> dict[int, str]:
         """批量解析订阅归属用户名（无 user_repo 时返回空映射）"""
@@ -163,6 +184,12 @@ class SubscribeQueryService:
             return {}
         ids = list({r.USER_ID for r in rows if getattr(r, "USER_ID", None)})
         return self._user_repo.get_usernames_by_ids(ids) if ids else {}
+
+    def _avatars(self, rows) -> dict[int, str]:
+        if self._user_repo is None:
+            return {}
+        ids = list({r.USER_ID for r in rows if getattr(r, "USER_ID", None)})
+        return self._user_repo.get_user_avatars_by_ids(ids) if ids else {}
 
     def get_subscription_count(self, user: UserContext | None = None) -> dict[str, Any]:
         """首页统计：返回全部内容画像的订阅数，不再只统计 default."""
@@ -178,12 +205,32 @@ class SubscribeQueryService:
         for item in [*movies, *tvs]:
             key = str(getattr(item, "CONTENT_PROFILE", None) or getattr(item, "content_profile", None) or "default")
             profiles[key] = profiles.get(key, 0) + 1
+        completed_today = {"movie": 0, "tv": 0, "anime": 0, "total": 0}
+        try:
+            stats = self._lifecycle_repo.get_in_library_statistics(2).get(today)
+            if stats:
+                completed_today.update(stats)
+                completed_today["total"] = stats["movie"] + stats["tv"] + stats["anime"]
+            else:
+                history = self._history_repo.get_all(user=user) or []
+                for item in history:
+                    finish = str(getattr(item, "FINISH_TIME", None) or getattr(item, "finish_time", None) or "")
+                    if finish[:10] != today:
+                        continue
+                    media_type = str(getattr(item, "TYPE", None) or getattr(item, "type", None) or "").lower()
+                    if media_type not in completed_today:
+                        media_type = "tv" if media_type in {"series", "tv"} else "movie"
+                    completed_today[media_type] += 1
+                    completed_today["total"] += 1
+        except Exception as exc:  # noqa: BLE001 - 首页统计不能因历史表异常整体失败
+            log.warn(f"[Subscribe]统计今日入库失败: {exc}")
         return {
             "movie": len(movies),
             "tv": len(tvs),
             "total": len(movies) + len(tvs),
             "new_today": sum(1 for item in movies if is_today(item)) + sum(1 for item in tvs if is_today(item)),
             "profiles": profiles,
+            "completed_today": completed_today,
         }
 
     @staticmethod
@@ -207,6 +254,7 @@ class SubscribeQueryService:
         ret_dict = {}
         rss_movies = self._movie_repo.get_all(rssid=rid, state=state, user=user)
         usernames = self._usernames(rss_movies)
+        avatars = self._avatars(rss_movies)
         rss_sites_valid = self._sites.get_site_names(rss=True)
         search_sites_valid = self._indexer_service.get_user_indexer_names()
         for rss_movie in rss_movies:
@@ -259,6 +307,7 @@ class SubscribeQueryService:
                 "id": rss_movie.ID,
                 "user_id": rss_movie.USER_ID,
                 "username": usernames.get(rss_movie.USER_ID) if rss_movie.USER_ID else None,
+                "avatar": avatars.get(rss_movie.USER_ID) if rss_movie.USER_ID else None,
                 "name": rss_movie.NAME,
                 "year": rss_movie.YEAR,
                 "tmdbid": rss_movie.TMDBID if metadata_ref.startswith("tmdb:") else "",
@@ -267,8 +316,14 @@ class SubscribeQueryService:
                 "anchor_external_id": anchor_external_id,
                 "provider": getattr(rss_movie, "PROVIDER", None),
                 "metadata_ref": metadata_ref,
+                "link": self._metadata_link(
+                    anchor_provider,
+                    anchor_external_id,
+                    ProviderMediaType.MOVIE,
+                    metadata_ref,
+                ),
                 "source_label": _source_label(
-                    getattr(rss_movie, "PROVIDER", None) or anchor_provider or "",
+                    anchor_provider or getattr(rss_movie, "PROVIDER", None) or "",
                     rss_movie.TMDBID,
                     getattr(rss_movie, "METADATA_REF", None),
                     note_info.get("source_provider"),
@@ -318,6 +373,7 @@ class SubscribeQueryService:
             series_map = {}
         rss_tvs = self._tv_repo.get_all(rssid=rid, state=state, user=user)
         usernames = self._usernames(rss_tvs)
+        avatars = self._avatars(rss_tvs)
         rss_sites_valid = self._sites.get_site_names(rss=True)
         search_sites_valid = self._indexer_service.get_user_indexer_names()
         for rss_tv in rss_tvs:
@@ -400,13 +456,46 @@ class SubscribeQueryService:
                 ):
                     keyword = rss_tv.NAME
             series_row = series_map.get(getattr(rss_tv, "SERIES_KEY", None) or "")
+            # 进度以实际入库集数为准（统一元数据身份/转移历史），
+            # current_ep 只表示首个待下载集，不能用来反推已下载数量。
+            downloaded: int | None = None
+            season_no = getattr(rss_tv, "SEASON_NUMBER", None) or season_number(rss_tv.SEASON)
+            if total and season_no:
+                try:
+                    tmdb_value = int(str(tmdbid or "").strip())
+                except TypeError, ValueError:
+                    tmdb_value = 0
+                identity_id = str(getattr(rss_tv, "IDENTITY_ID", "") or "").strip()
+                ref = f"id:{identity_id}" if identity_id else _canonical_ref(rss_tv)
+                try:
+                    manager = self._transfer_history_manager
+                    loaded = None
+                    if manager is not None and ref:
+                        loaded = manager.get_transfer_info_by_ref(ref, season=season_no)
+                    if not loaded and manager is not None and tmdb_value:
+                        # 旧历史没有锚点/身份时兼容 TMDB 迁移数据
+                        loaded = manager.get_transfer_info_by(tmdb_value, season=season_no)
+                    present = season_episode_numbers(
+                        (
+                            (row.season_number, row.episode_number, row.episode_end)
+                            for row in loaded or []
+                            if str(getattr(row, "dest_state", "") or "").lower() not in {"missing", "deleted"}
+                            and str(getattr(row, "dest_filename", "") or "").strip()
+                        ),
+                        season_no,
+                    )
+                    downloaded = len({ep for ep in present if 1 <= ep <= total})
+                except Exception as exc:  # noqa: BLE001 - 展示字段失败不影响订阅列表
+                    log.debug(f"[Subscribe]计算订阅 {rss_tv.ID} 已下载集数失败: {exc}")
             ret_dict[str(rss_tv.ID)] = {
                 "id": rss_tv.ID,
                 "user_id": rss_tv.USER_ID,
                 "username": usernames.get(rss_tv.USER_ID) if rss_tv.USER_ID else None,
+                "avatar": avatars.get(rss_tv.USER_ID) if rss_tv.USER_ID else None,
                 "name": rss_tv.NAME,
                 "year": rss_tv.YEAR,
                 "season": rss_tv.SEASON,
+                "season_number": season_no,
                 "tmdbid": rss_tv.TMDBID if metadata_ref.startswith("tmdb:") else "",
                 "identity_id": rss_tv.IDENTITY_ID,
                 "series_key": getattr(rss_tv, "SERIES_KEY", None),
@@ -416,8 +505,14 @@ class SubscribeQueryService:
                 "anchor_external_id": anchor_external_id,
                 "provider": getattr(rss_tv, "PROVIDER", None),
                 "metadata_ref": metadata_ref,
+                "link": self._metadata_link(
+                    anchor_provider,
+                    anchor_external_id,
+                    ProviderMediaType.SERIES,
+                    metadata_ref,
+                ),
                 "source_label": _source_label(
-                    getattr(rss_tv, "PROVIDER", None) or anchor_provider or "",
+                    anchor_provider or getattr(rss_tv, "PROVIDER", None) or "",
                     rss_tv.TMDBID,
                     getattr(rss_tv, "METADATA_REF", None),
                     note_info.get("source_provider"),
@@ -444,6 +539,7 @@ class SubscribeQueryService:
                 "save_path": save_path,
                 "download_setting": download_setting,
                 "total": total,
+                "downloaded": downloaded,
                 "lack": lack,
                 "total_ep": total_ep,
                 "current_ep": current_ep,
@@ -485,8 +581,12 @@ class SubscribeQueryService:
             )
             legacy_match = bool(legacy_ref) and str(getattr(row, "tmdb_id", "") or "").strip() == legacy_ref
             if anchor_match or legacy_match:
+                season_value = getattr(row, "season_number", None)
+                fallback_seasons = self._parse_season_numbers(getattr(row, "season", None))
                 seasons = (
-                    self._parse_season_numbers(getattr(row, "season", None)) if mtype != ProviderMediaType.MOVIE else []
+                    ([int(season_value)] if season_value is not None else fallback_seasons)
+                    if mtype != ProviderMediaType.MOVIE
+                    else []
                 )
                 return {
                     "rssid": str(row.id),
@@ -525,7 +625,10 @@ class SubscribeQueryService:
                 matched = not year or str(rss_tv.year) == str(year)
             if not matched:
                 continue
-            seasons.update(self._parse_season_numbers(rss_tv.season))
+            season_value = getattr(rss_tv, "season_number", None)
+            seasons.update(
+                [int(season_value)] if season_value is not None else self._parse_season_numbers(rss_tv.season)
+            )
         return sorted(seasons)
 
     def get_subscribe_id_by_anchor(
@@ -554,13 +657,8 @@ class SubscribeQueryService:
 
     @staticmethod
     def _parse_season_numbers(season_str: str | None) -> list[int]:
-        """将 "S01" / "S01-S03" 解析为季号整数列表"""
-        if not season_str:
-            return []
-        nums = [int(n) for n in re.findall(r"S(\d+)", season_str, flags=re.IGNORECASE)]
-        if len(nums) == 2 and nums[0] <= nums[1]:
-            return list(range(nums[0], nums[1] + 1))
-        return nums
+        """将 "S01" / "S01-S03" 解析为季号整数列表（统一走 domain.season）"""
+        return season_numbers(season_str)
 
     def check_history(self, type_str: str, name: str, year: str | None, season: str | None) -> bool:
         """检查订阅历史是否存在"""

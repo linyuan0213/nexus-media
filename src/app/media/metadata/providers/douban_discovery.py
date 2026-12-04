@@ -52,7 +52,13 @@ class DoubanDiscovery:
 
     def feeds(self, ctx: object) -> list[DiscoveryFeed]:
         return [
-            DiscoveryFeed(key=key, title=title, kind=kind, facets=["year", "genre", "country"])
+            DiscoveryFeed(
+                key=key,
+                title=title,
+                kind=kind,
+                facets=["year", "genre", "country"],
+                supported_sorts=["rating_desc", "rating_asc", "year_desc", "year_asc"],
+            )
             for key, (title, kind) in self._FEEDS.items()
         ]
 
@@ -62,10 +68,12 @@ class DoubanDiscovery:
         count = 50
         start = max(0, (page - 1) * count)
         method = getattr(self._api, feed)
+        sort = str(filters.get("sort") or "")
         active_filters = any(str(filters.get(key) or "").strip() for key in ("year", "genre", "country"))
+        full_fetch = active_filters or bool(sort)
         source_items: list[dict] = []
         total = 0
-        if active_filters:
+        if full_fetch:
             # 筛选必须基于榜单全量数据，不能只过滤当前页。
             offset = 0
             while offset < 500:
@@ -82,6 +90,14 @@ class DoubanDiscovery:
             source_items = raw.get("subject_collection_items") or []
             total = int(raw.get("total") or len(source_items))
             has_more = start + count < total
+        if sort and total > 500:
+            return DiscoveryPage(
+                items=[],
+                page=page,
+                has_more=False,
+                error="该榜单超过 500 条，暂不支持全局排序",
+                retryable=True,
+            )
         year = str(filters.get("year") or "")
         content_profile = "anime" if feed == "tv_animation" else "default"
         items = [
@@ -104,12 +120,49 @@ class DoubanDiscovery:
         elif genre:
             items = [item for item in items if any(genre in tag for tag in item.tags)]
         items = _country_filter(items, str(filters.get("country") or "").strip())
+        if sort:
+            items = _sort_douban_items(items, sort)
+            total = len(items)
+            has_more = start + count < total
+            items = items[start : start + count]
         return DiscoveryPage(
             items=items,
             page=page,
             has_more=has_more,
             facets={"genre": facets, "country": _country_options()},
         )
+
+
+def _douban_rating_value(item: DiscoveryItem) -> float:
+    return float(item.rating.get("douban") or 0.0)
+
+
+def _douban_year_value(item: DiscoveryItem) -> int:
+    return int(item.year) if item.year and item.year.isdigit() else 0
+
+
+def _has_douban_rating(item: DiscoveryItem) -> bool:
+    return item.rating.get("douban") is not None
+
+
+def _has_douban_year(item: DiscoveryItem) -> bool:
+    return bool(item.year and item.year.isdigit())
+
+
+def _sort_douban_items(items: list[DiscoveryItem], sort: str) -> list[DiscoveryItem]:
+    """有限榜单全量排序，缺失评分/年份始终置底，并保持原顺序稳定。"""
+    if sort.startswith("rating"):
+        key = _douban_rating_value
+        has_value = _has_douban_rating
+    elif sort.startswith("year"):
+        key = _douban_year_value
+        has_value = _has_douban_year
+    else:
+        return items
+    present = [item for item in items if has_value(item)]
+    missing = [item for item in items if not has_value(item)]
+    present.sort(key=key, reverse=sort.endswith("desc"))
+    return [*present, *missing]
 
 
 def _douban_discovery_item(

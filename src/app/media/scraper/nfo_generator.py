@@ -15,6 +15,30 @@ from app.media.metadata.nfo import render_nfo_extra_tags
 from app.utils import DomUtils
 
 
+def select_episode(items, episode_number):
+    """按集号选择条目；TMDB 某些季使用绝对集号（如 S23E1156），需按季内顺序回退."""
+    items = [item for item in (items or []) if item is not None]
+    if not items:
+        return None
+
+    def _num(item):
+        value = item.get("episode_number") if isinstance(item, dict) else getattr(item, "episode_number", 0)
+        try:
+            return int(value or 0)
+        except TypeError, ValueError:
+            return 0
+
+    target = int(episode_number)
+    for item in items:
+        if _num(item) == target:
+            return item
+    ordered = sorted(items, key=_num)
+    index = target - 1
+    if 0 <= index < len(ordered):
+        return ordered[index]
+    return None
+
+
 def _create_document():
     return xml.dom.minidom.getDOMImplementation().createDocument(None, None, None)
 
@@ -102,10 +126,7 @@ class NfoGenerator:
 
     def gen_episode_nfo(self, seasoninfo, scraper_nfo, season, episode, out_path, file_name):
         """生成剧集 NFO 文件"""
-        episode_detail = {}
-        for ep_info in seasoninfo.get("episodes") or []:
-            if int(ep_info.get("episode_number")) == int(episode):
-                episode_detail = ep_info
+        episode_detail = select_episode(seasoninfo.get("episodes") or [], episode)
         if not episode_detail:
             return
         doc = _create_document()
@@ -247,7 +268,7 @@ class NfoGenerator:
                 check=True,
             )
             data = json.loads(result.stdout or "{}")
-        except (OSError, subprocess.SubprocessError, ValueError):
+        except OSError, subprocess.SubprocessError, ValueError:
             return
         streams = data.get("streams") or []
         video = next((item for item in streams if item.get("codec_type") == "video"), None)
@@ -468,6 +489,6 @@ def _snapshot_rating(snapshot):
         value = next(iter(snapshot.ratings.values()))
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return value
     return number / 100 if number > 10 else number

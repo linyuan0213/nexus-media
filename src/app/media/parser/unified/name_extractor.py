@@ -205,8 +205,8 @@ def extract_name(ctx: ParseContext, original_text: str) -> None:
     # 剩余文本中的点号为文件名分隔符 → 转空格以便名称提取
     remaining = remaining.replace(".", " ")
 
-    # 从原始标题中提取被预处理移除的发布组（在所有 name layer 前执行）
-    _extract_group_from_original(ctx, ctx.text, original_text)
+    # 发布组独立于名称提取结果，必须先执行，不能被 Layer 2/3 的提前 return 跳过。
+    _extract_release_group(ctx, ctx.text, original_text)
 
     # Layer 2: 斜杠分隔格式
     if "/" in remaining:
@@ -297,16 +297,48 @@ def _clean_cn_part(text: str) -> str:
     return text
 
 
-def _extract_group_from_original(ctx: ParseContext, prepared_text: str, original_text: str) -> None:
-    """从原始标题中提取被预处理移除的发布组括号（在所有 name 提取层之前执行）"""
-    if ctx.release_group or original_text == prepared_text:
+def _extract_release_group(ctx: ParseContext, prepared_text: str, original_text: str) -> None:
+    """独立提取发布组；不能依赖名称提取的最后阶段，否则方括号/斜杠标题会提前 return。"""
+    if ctx.release_group:
         return
-    for m in re.finditer(r"\[([^\]]+)\]", original_text):
-        inner = m.group(1).strip()
-        matched_group = _RELEASE_GROUP_MATCHER.match(title=f"[{inner}]")
-        if matched_group or (_GROUP_KEYWORDS_RE.search(inner) and not all(c in _CHINESE_META_CLEAN for c in inner)):
-            ctx.release_group = matched_group or inner
-            break
+    text = original_text or prepared_text
+
+    # 1) 前置全角/半角标签：【悠哈璃羽字幕社】或 [LoliHouse]
+    for pattern in (r"^【([^】]{2,})】", r"^\[([^\]]{2,})\]"):
+        match = re.match(pattern, text.strip())
+        if not match:
+            continue
+        inner = match.group(1).strip()
+        matched = _RELEASE_GROUP_MATCHER.match(title=f"[{inner}]")
+        if matched or _GROUP_KEYWORDS_RE.search(inner):
+            ctx.release_group = matched or inner
+            return
+
+    # 2) 尾部 -Group / -Group@Site 优先保留完整组名（AnimeS@ADWeb）
+    # 必须用原始标题：预处理可能已移除 MWeb 等尾部标签，只剩 Kurumi-chan。
+    suffix = re.search(r"-([A-Za-z][A-Za-z0-9]*(?:@[A-Za-z0-9]+)?)\s*$", text)
+    if suffix:
+        candidate = suffix.group(1)
+        if candidate.upper() not in {"DL", "DDP", "AAC", "AC3", "H264", "H265", "HEVC", "AVC"}:
+            ctx.release_group = candidate
+            return
+
+    # 3) 标题中任意位置已登记的组名（忽略 [07] 等集号/元数据标签）
+    matched = _RELEASE_GROUP_MATCHER.match(title=f"{prepared_text} ")
+    if matched:
+        ctx.release_group = matched
+        return
+
+    # 4) 任意括号内带组关键词（【】/[]），例如 [北宇治字幕组]
+    for match in re.finditer(r"[【\[]([^】\]]+)[】\]]", text):
+        inner = match.group(1).strip()
+        if _GROUP_KEYWORDS_RE.search(inner) and not all(c in _CHINESE_META_CLEAN for c in inner):
+            ctx.release_group = inner
+            return
+
+
+def _extract_group_from_original(ctx: ParseContext, prepared_text: str, original_text: str) -> None:
+    _extract_release_group(ctx, prepared_text, original_text)
 
 
 def _extract_bracket_name(ctx: ParseContext, prepared_text: str, original_text: str) -> None:
@@ -399,7 +431,8 @@ def _extract_free_text(ctx: ParseContext, text: str) -> None:
     # 提取发布组后缀 (空格-Name 格式)
     team_match = re.search(r"\s-\s*([A-Za-z][A-Za-z0-9]*)\s*$", text)
     if team_match:
-        ctx.release_group = team_match.group(1)
+        if not ctx.release_group:
+            ctx.release_group = team_match.group(1)
         text = text[: team_match.start()].strip()
 
     # 替换非数字间的点为分隔符（含数字后的末尾点如 2045.）
@@ -420,7 +453,8 @@ def _extract_free_text(ctx: ParseContext, text: str) -> None:
     # 提取发布组后缀 (-DIy@Group / -GROUP / -Group@Site 格式)
     group_match = re.search(r"-([A-Za-z][A-Za-z0-9]*(?:@\w+)?)\s*$", text)
     if group_match:
-        ctx.release_group = group_match.group(1)
+        if not ctx.release_group:
+            ctx.release_group = group_match.group(1)
         text = text[: group_match.start()].strip()
 
     # 通用后缀剥词：剥离尾部短词（语种缩写、质量标签等）

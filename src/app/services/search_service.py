@@ -10,6 +10,7 @@ SearchService - 搜索业务层
 - SearchService：Service 层包装
 """
 
+import os
 import re
 import time
 from concurrent.futures import as_completed
@@ -18,6 +19,7 @@ from typing import Any
 import log
 from app.core.exceptions import RepositoryError, ServiceError
 from app.core.settings import settings
+from app.db.repositories.transfer_repository import TransferRepository
 from app.domain.enums import ProgressKey, SearchType, channel_key, channel_name
 from app.domain.interfaces.download_repo import IDownloadHistoryRepository
 from app.domain.interfaces.search_repo import ISearchRepository
@@ -36,9 +38,11 @@ from app.message import Message
 from app.schemas.search import SearchMediasResultDTO, SearchOneMediaResultDTO
 from app.services.downloader_core import DownloaderCore as Downloader
 from app.services.indexer_service import IndexerService
+from app.services.search_result_normalizer import normalize_search_result
 from app.services.search_subject import SearchSubject
 from app.services.subscription_download_guard import SubscriptionDownloadGuard
 from app.sites.search.search_gate import get_site_search_gate
+from app.storage.backend_resolver import storage_path_exists
 from app.utils.string_utils import StringUtils
 
 # 合集/多集资源不能用标题里的首个数字补成单集，否则整季包会被当成单集下载。
@@ -84,9 +88,10 @@ class SearchQueryBuilder:
             getattr(media_info, "tmdb_id", "") or getattr(media_info, "anchor_external_id", ""),
         )
         if subject.search_mode == "code":
+            # 代码身份优先用锚点番号；订阅关键词可能是完整标题，不能覆盖番号。
             keyword = (
-                media_info.keyword
-                or getattr(media_info, "anchor_external_id", "")
+                str(getattr(media_info, "anchor_external_id", "") or "").split(":")[-1]
+                or media_info.keyword
                 or str(getattr(media_info, "tmdb_id", "") or "").split(":", 1)[-1]
             )
             if keyword:
@@ -150,7 +155,7 @@ class SearchQueryBuilder:
         max_workers = 1
         try:
             multi_lang = settings.get("laboratory").get("search_multi_language")
-        except (ServiceError, RepositoryError):
+        except ServiceError, RepositoryError:
             raise
         except Exception:
             multi_lang = False
@@ -324,7 +329,7 @@ class SearchResultProcessor:
             return
         try:
             total_episodes = int(getattr(media_item, "total_episodes", 0) or 0)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             total_episodes = 0
         if total_episodes > 1:
             return
@@ -338,6 +343,28 @@ class SearchResultProcessor:
         if getattr(media_item, "begin_season", None) is None:
             season = str(parsed.get_season_seq() or "").strip()
             media_item.begin_season = int(season) if season.isdigit() else 1
+
+    def _has_present_transfer(self, media_item: Any, season_episode: str) -> bool:
+        """目标文件已存在时，即使下载历史被清理也不能重复下载。"""
+        try:
+            repo = TransferRepository()
+            identity_id = getattr(media_item, "identity_id", None)
+            rows = repo.get_present_episode_rows(
+                season_episode,
+                identity_id=identity_id,
+                tmdbid=getattr(media_item, "tmdb_id", None),
+            )
+            for row in rows:
+                dest = os.path.join(
+                    str(getattr(row, "DEST_PATH", "") or ""),
+                    str(getattr(row, "DEST_FILENAME", "") or ""),
+                )
+                row_backend = getattr(row, "DEST_BACKEND", None) or "local"
+                if dest and storage_path_exists(dest, row_backend):
+                    return True
+        except Exception as exc:  # noqa: BLE001
+            log.debug(f"[Searcher]转移记录去重查询失败: {exc}")
+        return False
 
     def filter_downloaded(self, media_list: list, force: bool = False, over_edition: bool = False) -> list:
         """过滤已完成/在途下载；电影按整部，剧集动漫按分集，洗版模式放行."""
@@ -363,9 +390,12 @@ class SearchResultProcessor:
         filtered = []
         for media_item in media_list:
             self.fill_missing_episode(media_item)
+            season_episode = media_item.get_season_episode_string()
+            if self._has_present_transfer(media_item, season_episode):
+                log.info(f"[Searcher]{media_item.title} {season_episode} 目标文件已存在，跳过下载")
+                continue
             series_key = getattr(media_item, "series_key", None)
             if series_key:
-                season_episode = media_item.get_season_episode_string()
                 if self._download_repo.is_completed_by_series(series_key, season_episode):
                     log.info(f"[Searcher]{media_item.title} {season_episode} 已存在完成下载，跳过下载（series）")
                     continue
@@ -391,6 +421,8 @@ class SearchResultProcessor:
 
     def persist_results(self, media_list: list, title=None, ident_flag=True, session_id: str | None = None) -> None:
         """清空并保存搜索结果到数据库（加分布式锁防止并发覆盖，支持会话隔离）"""
+        for media_item in media_list:
+            normalize_search_result(media_item)
         lock = get_lock_manager().create_lock("search:persist_results", ttl_seconds=60)
         if not lock.acquire():
             log.warn("[Search]persist_results 正在执行，跳过")
@@ -625,6 +657,8 @@ class Searcher:
     def insert_search_results(self, media_items: list, title=None, ident_flag=True, session_id: str | None = None):
         if self.search_repo is None:
             return
+        for media_item in media_items:
+            normalize_search_result(media_item)
         self.search_repo.insert_search_results(media_items, title, ident_flag, session_id)
 
 

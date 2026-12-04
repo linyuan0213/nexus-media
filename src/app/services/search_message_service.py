@@ -182,7 +182,17 @@ class MessageSearchService:
             self._message.send_channel_msg(channel=in_from, title="元数据网关不可用", user_id=user_id)
             return
         media_info = meta_info(title=f"{title} {year}".strip(), mtype=mtype)
-        if item.TMDBID:
+        anchor_provider = str(getattr(item, "ANCHOR_PROVIDER", "") or "")
+        anchor_external = str(getattr(item, "ANCHOR_EXTERNAL_ID", "") or "")
+        if anchor_provider and anchor_external:
+            media_info.anchor_provider = anchor_provider
+            media_info.anchor_external_id = anchor_external
+            media_info.identity_id = str(getattr(item, "IDENTITY_ID", "") or "")
+            media_info.content_profile = str(getattr(item, "CONTENT_PROFILE", "") or "")
+            media_info.set_provider_data(
+                self._metadata_gateway.details(anchor_provider, anchor_external, media_type=mtype)
+            )
+        elif item.TMDBID:
             media_info.set_provider_data(self._metadata_gateway.details("tmdb", item.TMDBID, media_type=mtype))
         else:
             resolved = self._metadata_gateway.resolve_by_title(f"{title} {year or ''}".strip(), media_type=mtype)
@@ -251,9 +261,7 @@ class MessageSearchService:
             return
         external_id = value
         title = name
-        media_type = (
-            media_type_registry.resolve_profile(profile) or media_type_registry.resolve(None, profile)
-        ).content_type
+        media_type = media_type_registry.resolve_for(None, profile).content_type
         if not is_id and profile == "default":
             if self._metadata_gateway is None:
                 self._message.send_channel_msg(channel=in_from, title="元数据服务未启用", user_id=user_id)
@@ -467,7 +475,7 @@ class MessageSearchService:
                 user_id=str(bound_user_id or user_id),
                 user_permissions=user_permissions,
             )
-        except (ServiceError, RepositoryError, DomainError):
+        except ServiceError, RepositoryError, DomainError:
             raise
         except Exception as e:
             log.error(f"[AgentChat]对话异常: {e}")

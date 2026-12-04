@@ -16,7 +16,8 @@ import log
 from app.core.settings import settings
 from app.db.repositories.config_repo_adapter import FilterGroupRepositoryAdapter, FilterRuleRepositoryAdapter
 from app.domain.enums import ProgressKey
-from app.domain.media_types import ProviderMediaType
+from app.domain.media_types import CORE_CONTENT_PROFILES, ProviderMediaType
+from app.domain.parsed_torrent import ParsedTorrent
 from app.indexer.core.batch_identifier import BatchIdentifier
 from app.indexer.core.filter_engine import IndexerFilterEngine
 from app.indexer.core.miss_collector import get_miss_collector
@@ -25,8 +26,8 @@ from app.infrastructure.cache_system import get_cache_manager
 from app.infrastructure.progress import ProgressTracker, ScopedProgressTracker
 from app.media.identity.matcher import get_target_matcher
 from app.media.identity.models import EDITION_MARKERS as _EDITION_MARKERS
+from app.media.models import MediaInfo
 from app.media.parser._metainfo import meta_info
-from app.media.parser.parse_cache import cached_meta_info
 from app.utils import StringUtils
 
 # 字幕/配音标签前缀（如 "中字攻壳机动队"），会污染名称比较需剥除
@@ -34,6 +35,15 @@ _CN_TAG_PREFIX_RE = re.compile(r"^(?:官方中字|中文字幕|中文字|中字|
 
 # 命中置信度低于该值告警（canary：与 IdentityResolver._LOW_CONFIDENCE_WARN 一致）
 _LOW_CONFIDENCE_WARN = 0.65
+
+_MANGA_RESOURCE_HINTS = (
+    "汉化组",
+    "漢化組",
+    "单行本",
+    "單行本",
+    "manga",
+    "comic",
+)
 
 _AUDIO_RESOURCE_HINTS = (
     "有声读物",
@@ -52,6 +62,14 @@ def _is_audio_resource(name: str, labels: object, description: object) -> bool:
     if any(hint in text for hint in _AUDIO_RESOURCE_HINTS):
         return True
     return "演播" in text and ("aac" in text or "m4b" in text)
+
+
+def _is_manga_resource(name: str, labels: object, description: object) -> bool:
+    """识别漫画/汉化资源；视频资源误匹配漫画会污染搜索结果。"""
+    text = f"{name or ''} {labels or ''} {description or ''}".lower()
+    if any(hint in text for hint in _MANGA_RESOURCE_HINTS):
+        return True
+    return ("vol." in text or "vol " in text) and ("chap." in text or "chapter" in text)
 
 
 def _strip_cn_tag_prefix(name: str) -> str:
@@ -631,15 +649,15 @@ class ResultFilter:
                 continue
 
             profile = str(filter_args.get("content_profile") or "").strip()
-            if profile and profile != "default":
-                # 成人等非默认画像只做本地解析，避免 300+ 结果逐个走缓存/远端识别
-                mi = meta_info(
-                    title=torrent_name,
-                    subtitle=f"{labels} {description}",
-                    mtype=ProviderMediaType.MOVIE,
-                )
-            else:
-                mi = cached_meta_info(title=torrent_name, subtitle=f"{labels} {description}")
+            # 解析缓存只能加速，不能决定正确性：每次从原始标题重新解析，避免旧缓存
+            # 把 SFSub 这类标题解析成 type=unknown/episode=None 后污染整条管道。
+            mtype = ProviderMediaType.MOVIE if profile and profile not in CORE_CONTENT_PROFILES else None
+            mi = meta_info(
+                title=torrent_name,
+                subtitle=f"{labels} {description}",
+                mtype=mtype,
+            )
+            mi.parsed_seed = ParsedTorrent.from_media(mi)
             # quick_name_match 会用 description 里的中文别名做召回；必须在身份门禁前写入，
             # 否则英文标题的单集（如 Lets Go S01E24）会因缺少中文名被误拒绝。
             if description and not getattr(mi, "description", None):
@@ -709,6 +727,11 @@ class ResultFilter:
             target_type_value = target_type.value if hasattr(target_type, "value") else str(target_type or "")
             if target_type_value in {"movie", "tv", "anime"} and _is_audio_resource(torrent_name, labels, description):
                 log.info(f"[ResultFilter]{torrent_name} 是音频/有声书资源，不匹配 {target_type_value}")
+                stats.index_rule_fail += 1
+                continue
+
+            if target_type_value in {"movie", "tv", "anime"} and _is_manga_resource(torrent_name, labels, description):
+                log.info(f"[ResultFilter]{torrent_name} 是漫画/汉化资源，不匹配 {target_type_value}")
                 stats.index_rule_fail += 1
                 continue
 
@@ -885,6 +908,48 @@ class ResultFilter:
         """ADR-014 P3 灰度开关：TargetMatcher 统一判等"""
         return bool(settings.get("laboratory").get("target_matcher"))
 
+    @staticmethod
+    def _apply_parsed_season_episode(media_info: MediaInfo, parsed_info: MediaInfo) -> MediaInfo:
+        """季集/资源标签是种子属性，身份缓存不能覆盖它们。"""
+        if media_info.seeds_season is not None or media_info.seeds_episode is not None:
+            # remap 已生效的季集优先；缺失字段仍从当前种子补。
+            if media_info.begin_episode is None and parsed_info.begin_episode is not None:
+                media_info.begin_episode = parsed_info.begin_episode
+                media_info.end_episode = parsed_info.end_episode
+            for field in (
+                "resource_team",
+                "resource_pix",
+                "resource_type",
+                "resource_effect",
+                "video_encode",
+                "audio_encode",
+            ):
+                if not getattr(media_info, field, None):
+                    value = getattr(parsed_info, field, None)
+                    if value:
+                        setattr(media_info, field, value)
+            media_info.parsed_seed = ParsedTorrent.from_media(media_info)
+            return media_info
+        for field in (
+            "resource_team",
+            "resource_pix",
+            "resource_type",
+            "resource_effect",
+            "video_encode",
+            "audio_encode",
+        ):
+            value = getattr(parsed_info, field, None)
+            if value:
+                setattr(media_info, field, value)
+        if parsed_info.begin_episode is not None:
+            media_info.begin_episode = parsed_info.begin_episode
+            media_info.end_episode = parsed_info.end_episode
+        if parsed_info.begin_season is not None:
+            media_info.begin_season = parsed_info.begin_season
+            media_info.end_season = parsed_info.end_season
+        media_info.parsed_seed = ParsedTorrent.from_media(media_info)
+        return media_info
+
     def match_filter(
         self,
         candidates,
@@ -1012,7 +1077,8 @@ class ResultFilter:
                 else:
                     media_info = self._media.merge_media_info(media_info, match_media)
 
-            # 每条结果保留自己的种子标题（缓存对象的 org_string 是组代表的标题）
+            # 季集和种子标题属于单条结果；身份缓存只提供作品级元数据。
+            media_info = self._apply_parsed_season_episode(media_info, meta_info)
             if meta_info.org_string:
                 media_info.org_string = meta_info.org_string
 

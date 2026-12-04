@@ -212,7 +212,7 @@ class SubscribeTvRepositoryAdapter:
         self,
         title: str,
         year: str | None = None,
-        season: str | None = None,
+        season: int | str | None = None,
         tmdbid: str | None = None,
         user_id: int | None = None,
         content_profile: str | None = None,
@@ -223,14 +223,14 @@ class SubscribeTvRepositoryAdapter:
         self,
         provider: str,
         external_id: str,
-        season: str | None = None,
+        season_number: int | None = None,
         content_profile: str | None = None,
         user_id: int | None = None,
     ) -> int | None:
-        return self._repo.get_rss_tv_id_by_anchor(provider, external_id, season, content_profile, user_id)
+        return self._repo.get_rss_tv_id_by_anchor(provider, external_id, season_number, content_profile, user_id)
 
-    def is_exists(self, title: str, year: str, season: str | None = None) -> bool:
-        return self._repo.is_exists_rss_tv(title, year, season)
+    def is_exists(self, title: str, year: str, season_number: int | None = None) -> bool:
+        return self._repo.is_exists_rss_tv(title, year, season_number)
 
     def update_tmdb(
         self, rid: int, tmdbid: str, title: str, year: str, total: int, lack: int, image: str, desc: str, note: str
@@ -241,7 +241,7 @@ class SubscribeTvRepositoryAdapter:
         self._repo.update_rss_tv_desc(rid, desc)
 
     def update_state(
-        self, title: str | None, year: str | None, season: str | None, rssid: int | None, state: str
+        self, title: str | None, year: str | None, season: int | str | None, rssid: int | None, state: str
     ) -> None:
         self._repo.update_rss_tv_state(title, year, season, rssid, state)
 
@@ -263,7 +263,7 @@ class SubscribeTvRepositoryAdapter:
         self,
         title: str | None,
         year: str | None,
-        season: str | None,
+        season: int | str | None,
         rssid: int | None,
         lack_episodes: list[int] | None,
     ) -> None:
@@ -283,7 +283,7 @@ class SubscribeTvRepositoryAdapter:
     def delete(
         self,
         title: str | None = None,
-        season: str | None = None,
+        season: int | str | None = None,
         rssid: int | None = None,
         tmdbid: str | None = None,
         user: UserContext | None = None,
@@ -454,7 +454,7 @@ class SubscribeHistoryRepositoryAdapter:
             return False
         return self._repo.is_exists_rss_history(rssid)
 
-    def check_exists(self, type_str: str, name: str, year: str, season: str) -> bool:
+    def check_exists(self, type_str: str, name: str, year: str, season: int | str | None) -> bool:
         return self._repo.check_rss_history(type_str, name, year, season)
 
     def insert(
@@ -466,7 +466,7 @@ class SubscribeHistoryRepositoryAdapter:
         tmdbid: str,
         image: str,
         desc: str,
-        season: str | None = None,
+        season: int | str | None = None,
         total: int | None = None,
         start: int | None = None,
         note: str = "",
@@ -513,7 +513,7 @@ class SubscribeHistoryRepositoryAdapter:
         tmdbid: str,
         image: str,
         desc: str,
-        season: str | None = None,
+        season: int | str | None = None,
         total: int | None = None,
         start: int | None = None,
         note: str = "",

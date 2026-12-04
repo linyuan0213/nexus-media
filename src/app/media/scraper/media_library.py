@@ -81,6 +81,40 @@ class MediaLibrary:
         return None
 
     @staticmethod
+    def get_ref_from_nfo(file_path) -> tuple[str, str] | None:
+        """读取任意非 TMDB uniqueid（content_id/douban/插件 provider）."""
+        if not file_path:
+            return None
+        try:
+            root = etree.parse(file_path).getroot()
+        except OSError, etree.XMLSyntaxError:
+            return None
+        for elem in root.iter("uniqueid"):
+            provider = str(elem.get("type") or "").strip().lower()
+            value = str(elem.text or "").strip()
+            if provider and value and provider not in {"tmdb", "imdb"}:
+                return provider, value
+        return None
+
+    @staticmethod
+    def get_ref_from_nfo_remote(file_path, backend: StorageBackend) -> tuple[str, str] | None:
+        if not file_path:
+            return None
+        try:
+            stream = backend.read_stream(file_path)
+            content = stream.read()
+            stream.close()
+            root = etree.parse(BytesIO(content)).getroot()
+        except Exception:  # noqa: BLE001
+            return None
+        for elem in root.iter("uniqueid"):
+            provider = str(elem.get("type") or "").strip().lower()
+            value = str(elem.text or "").strip()
+            if provider and value and provider not in {"tmdb", "imdb"}:
+                return provider, value
+        return None
+
+    @staticmethod
     def get_tmdbid_from_nfo_remote(file_path, backend: StorageBackend):
         """从远程后端 nfo 文件中获取 TMDB ID"""
         if not file_path:
