@@ -4,7 +4,7 @@
   "name": "ServerChan 消息",
   "version": "1.0.0",
   "author": "linyuan0213",
-  "description": "ServerChan 消息推送渠道。启用后在消息中心出现 ServerChan 渠道。",
+  "description": "ServerChan 消息推送渠道（支持 Server酱 Max / Server酱³ / Turbo）。启用后在消息中心出现 ServerChan 渠道。",
   "category": "system",
   "tags": [
     "ServerChan",
@@ -19,7 +19,7 @@
     "api_prefix": "",
     "permissions": [],
     "dependencies": [
-      "serverchan-sdk>=1.0.6"
+      "serverchan-sdk>=1.2.0"
     ],
     "hooks": [],
     "supports_run": false

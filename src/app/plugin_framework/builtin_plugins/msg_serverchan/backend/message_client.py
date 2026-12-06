@@ -16,15 +16,18 @@ class ServerChan(_IMessageClient):
                 required=True,
                 title="SCKEY",
                 type="text",
-                tooltip="填写ServerChan的API Key，SCT类型，在https://sct.ftqq.com/中申请",
-                placeholder="SCT...",
+                tooltip=(
+                    "填写 Server酱 SendKey，支持 Server酱 Max（scx-...，https://doc.max.ft07.com/）、"
+                    "Server酱³（sctp...）及 Turbo 版（SCT...，https://sct.ftqq.com/）"
+                ),
+                placeholder="scx-... / sctp... / SCT...",
             ),
         ],
     )
 
     def read_config(self):
         cfg = self._config or {}
-        self._sckey = cfg.get("sckey")
+        self._sckey = str(cfg.get("sckey") or "").strip()
 
     def send_msg(self, title, text="", image="", url="", user_id=""):
         if not title and not text:
