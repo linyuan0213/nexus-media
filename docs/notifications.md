@@ -28,7 +28,7 @@
 | 钉钉 | Stream 交互 + 机器人单聊通知（见下文详细配置，需启用「钉钉消息」插件） |
 | Webhook | 自定义 HTTP 接口推送（见下文详细配置） |
 | Bark | iOS 推送 |
-| Server酱 | 微信服务号推送 |
+| Server酱 | 支持 Server酱 Max（`scx-`）、Server酱³（`sctp`）与 Turbo 版（`SCT`）推送 |
 | PushPlus | 微信推送 |
 | PushDeer | 多端推送 |
 | ntfy | 开源推送服务 |
@@ -308,7 +308,7 @@ server {
 | Bark | Bark App 首页地址中的 Key（`https://api.day.app/<KEY>/`） |
 | Ntfy | 你的 ntfy topic 名称（自建或 ntfy.sh） |
 | Gotify | Gotify 后台创建应用的 Token |
-| Server酱 | Server酱官网登录后的 SendKey |
+| Server酱 | Server酱 SendKey（支持 Max `scx-...`、SC3 `sctp...`、Turbo `SCT...`） |
 | PushPlus | PushPlus 个人中心的 token |
 | PushDeer | PushDeer App 内的 PushKey |
 | 钉钉 | 群机器人 webhook 的 access_token（个人主动推送受平台 session 有效期限制，可能不稳定） |
