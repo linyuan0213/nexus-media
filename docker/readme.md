@@ -153,7 +153,25 @@ compose 中 Redis 服务已配置（无密码、使用 `./data/redis_data` 持�
     container_name: nexus-media-redis
     volumes:
       - ./data/redis_data:/data
-    command: redis-server --save "" --appendonly no --dir /data
+    command: >-
+      redis-server
+      --dir /data
+      --save ""
+      --appendonly yes
+      --appendfsync everysec
+      --aof-use-rdb-preamble yes
+      --auto-aof-rewrite-percentage 100
+      --auto-aof-rewrite-min-size 64mb
+      --maxmemory 512mb
+      --maxmemory-policy noeviction
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - redis-cli ping | grep -q PONG && redis-cli info persistence | grep -q 'aof_last_write_status:ok'
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 ```
 
 后端通过 `REDIS__*` 环境变量连接（compose 的 MySQL/PostgreSQL 版已设置 `REDIS__HOST=redis`，用服务名）。使用外部 Redis 时，覆盖这些变量即可：

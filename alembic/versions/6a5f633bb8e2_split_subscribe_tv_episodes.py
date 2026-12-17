@@ -102,7 +102,14 @@ def upgrade() -> None:
         existing = {
             (str(item[0]), int(item[1])) for item in connection.execute(sa.select(items.c.RSSID, items.c.EPISODE)).all()
         }
-        deduped = [item for item in payload if (str(item["RSSID"]), int(str(item["EPISODE"]))) not in existing]
+        seen = set(existing)
+        deduped: list[dict[str, object]] = []
+        for item in payload:
+            key = (str(item["RSSID"]), int(str(item["EPISODE"])))
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(item)
         for start in range(0, len(deduped), 500):
             connection.execute(items.insert(), deduped[start : start + 500])
 

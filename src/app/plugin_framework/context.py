@@ -33,6 +33,7 @@ from app.media.message_image_policy import (
 from app.media.metadata.registry import registry as metadata_registry
 from app.media.scraper.processor_registry import scraper_processor_registry
 from app.plugin_framework import api_registry
+from app.plugin_sdk.storage import PluginStorage
 from app.services.system.connectivity_registry import register_plugin_targets, unregister_plugin_targets
 from app.utils.json_utils import JsonUtils
 
@@ -71,6 +72,7 @@ class PluginContext:
         self._metadata_manifest = manifest_metadata
         self._filter_service = filter_service
         self._discovery_service = discovery_service
+        self._storage: PluginStorage | None = None
         self._metadata_cleanups: list[Callable[[], None]] = []
         self._scraper_processors: list[str] = []
         self._category_contributions: list[str] = []
@@ -90,6 +92,19 @@ class PluginContext:
     def data_dir(self) -> str:
         return self._data_dir
 
+    @property
+    def storage(self) -> PluginStorage:
+        """懒创建当前插件的私有 SQLite 存储。"""
+        if self._storage is None:
+            self._storage = PluginStorage(self._plugin_id, self._data_dir)
+        return self._storage
+
+    def close(self) -> None:
+        """释放插件存储连接池。"""
+        if self._storage is not None:
+            self._storage.close()
+            self._storage = None
+
     def get_config(self, key: str | None = None, default: Any = None) -> Any:
         """获取配置"""
         entity = self._config_repo.get(self._plugin_id)
@@ -98,7 +113,7 @@ class PluginContext:
 
         try:
             config = entity.config if isinstance(entity.config, dict) else JsonUtils.loads(entity.config or "{}")
-        except (json.JSONDecodeError, TypeError):
+        except json.JSONDecodeError, TypeError:
             return default if key else {}
 
         if key is None:
@@ -123,7 +138,7 @@ class PluginContext:
             return default if key else {}
         try:
             config = entity.config if isinstance(entity.config, dict) else JsonUtils.loads(entity.config or "{}")
-        except (json.JSONDecodeError, TypeError):
+        except json.JSONDecodeError, TypeError:
             return default if key else {}
         if key is None:
             return config

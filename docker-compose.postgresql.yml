@@ -52,7 +52,7 @@ services:
       postgresql:
         condition: service_healthy
       redis:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: "wget -qO- http://localhost:8080/health || exit 1"
       interval: 30s
@@ -68,7 +68,25 @@ services:
       - nexus-media-network
     volumes:
       - ./data/redis_data:/data
-    command: redis-server --save "" --appendonly yes --appendfsync everysec --dir /data
+    command: >-
+      redis-server
+      --dir /data
+      --save ""
+      --appendonly yes
+      --appendfsync everysec
+      --aof-use-rdb-preamble yes
+      --auto-aof-rewrite-percentage 100
+      --auto-aof-rewrite-min-size 64mb
+      --maxmemory 512mb
+      --maxmemory-policy noeviction
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - redis-cli ping | grep -q PONG && redis-cli info persistence | grep -q 'aof_last_write_status:ok'
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   postgresql:
     image: postgres:17-alpine
