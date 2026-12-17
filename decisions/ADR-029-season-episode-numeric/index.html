@@ -1,0 +1,1798 @@
+<!DOCTYPE html><html lang="zh" class="no-js"><head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Nexus Media 多功能媒体库管理工具使用文档">
+      
+      
+      
+        <link rel="canonical" href="https://linyuan0213.github.io/nexus-media/decisions/ADR-029-season-episode-numeric/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+    
+    
+      
+        <title>ADR-029：季/集统一数字模型 - Nexus Media 文档</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  <link href="../../assets/stylesheets/glightbox.min.css" rel="stylesheet"><script src="../../assets/javascripts/glightbox.min.js"></script><style id="glightbox-style">
+            html.glightbox-open { overflow: initial; height: 100%; }
+            .gslide-title { margin-top: 0px; user-select: text; }
+            .gslide-desc { color: #666; user-select: text; }
+            .gslide-image img { background: white; }
+            .gscrollbar-fixer { padding-right: 15px; }
+            .gdesc-inner { font-size: 0.75rem; }
+            body[data-md-color-scheme="slate"] .gdesc-inner { background: var(--md-default-bg-color); }
+            body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
+            body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
+        </style></head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#adr-029季集统一数字模型" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href="../.." title="Nexus Media 文档" class="md-header__button md-logo" aria-label="Nexus Media 文档" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"></path></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"></path></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Nexus Media 文档
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              ADR-029：季/集统一数字模型
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo" aria-label="切换到深色模式" type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="切换到深色模式" for="__palette_1" hidden="">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"></path></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo" aria-label="切换到浅色模式" type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="切换到浅色模式" for="__palette_0" hidden="">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"></path></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"></path></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required="">
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"></path></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"></path></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"></path></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix="">
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/linyuan0213/nexus-media" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"></path></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Nexus Media 文档" class="md-nav__button md-logo" aria-label="Nexus Media 文档" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"></path></svg>
+
+    </a>
+    Nexus Media 文档
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/linyuan0213/nexus-media" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"></path></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix="">
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    首页
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安装部署
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3">
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    使用指南
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    使用指南
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix="">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    基础配置
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 助手
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    资源搜索与探索
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../sites/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    站点配置
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../filter_rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    过滤规则
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../download_management/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    下载管理
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../downloaders/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    下载器配置
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../media_servers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    媒体服务器
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../directory_sync/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    目录同步
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../media_library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    媒体库
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../media_organization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    媒体整理
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rss/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RSS 订阅
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../indexers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    索引器配置
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../notifications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    通知渠道配置
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../message_templates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    消息通知模板
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../service/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    服务与调度
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    存储后端
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../users/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    用户与权限
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4">
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    插件
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    插件
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix="">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    插件使用
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../plugin_development_guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    插件开发
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5">
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    开发者
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    开发者
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix="">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    本地开发
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构文档
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agent-mvp-detailed-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 助手设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    常见问题
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    更新日志
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix="">
+      
+        <li class="md-nav__item">
+  <a href="#1-背景与问题" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 背景与问题
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. 背景与问题">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#11-现状问题矩阵" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.1 现状问题矩阵
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-目标模型与边界规则" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 目标模型与边界规则
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. 目标模型与边界规则">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21-统一入口" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 统一入口
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22-各层规则" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 各层规则
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23-季包范围未知" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 季包、范围、未知
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-迁移映射" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 迁移映射
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-api--前端兼容策略" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. API / 前端兼容策略
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-分阶段实施" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 分阶段实施
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-回滚策略" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 回滚策略
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-验证" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. 验证
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-风险与未覆盖项" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. 风险与未覆盖项
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/linyuan0213/nexus-media/edit/master/docs/decisions/ADR-029-season-episode-numeric.md" title="编辑此页" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"></path></svg>
+    </a>
+  
+  
+
+
+<h1 id="adr-029季集统一数字模型">ADR-029：季/集统一数字模型<a class="headerlink" href="#adr-029季集统一数字模型" title="Permanent link">¶</a></h1>
+<ul>
+<li>状态：已采纳（分阶段落地中）</li>
+<li>日期：2026-11-21</li>
+<li>关联：ADR-021（多用户数据归属）、ADR-026（媒体生命周期读模型）</li>
+</ul>
+<h2 id="1-背景与问题">1. 背景与问题<a class="headerlink" href="#1-背景与问题" title="Permanent link">¶</a></h2>
+<p>历史上季/集在库内、事件、解析器和 API 之间混用字符串，导致同一季出现
+<code>"23"</code> / <code>"S23"</code> / <code>"Season 23"</code> 等多种表示。近期真实故障：转移事件携带
+<code>season=23</code>，订阅表存 <code>SEASON="S23"</code>，旧逻辑用 <code>SEASON == "23"</code> 比较，
+导致转移完成后订阅进度不更新、不 finalize、不删除。</p>
+<p>临时方案在各处做“候选值匹配”（<code>S23</code> / <code>23</code> / <code>S3</code>）只能缓解，无法根治。
+本 ADR 规定：<strong>季和集在领域、事件、仓储内部一律是整数；字符串只用于显示和
+解析入口的一次性转换。</strong></p>
+<h3 id="11-现状问题矩阵">1.1 现状问题矩阵<a class="headerlink" href="#11-现状问题矩阵" title="Permanent link">¶</a></h3>
+<table>
+<thead>
+<tr>
+<th>文件/表</th>
+<th>字段</th>
+<th>旧表示</th>
+<th>用途</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SUBSCRIBE_TVS</code></td>
+<td><code>SEASON</code></td>
+<td><code>"S23"</code> / <code>"23"</code> / <code>""</code></td>
+<td>订阅季号</td>
+<td>字符串比较、唯一索引依赖</td>
+</tr>
+<tr>
+<td><code>SUBSCRIBE_HISTORY</code></td>
+<td><code>SEASON</code></td>
+<td><code>"S23"</code></td>
+<td>完成历史季号</td>
+<td>去重/查询不稳定</td>
+</tr>
+<tr>
+<td><code>SUBSCRIBE_TORRENTS</code></td>
+<td><code>SEASON</code> / <code>EPISODE</code></td>
+<td><code>"S23"</code> / <code>"E02"</code></td>
+<td>RSS 种子去重</td>
+<td>集号不参与数值比较</td>
+</tr>
+<tr>
+<td><code>SUBSCRIBE_TV_EPISODES</code></td>
+<td><code>EPISODES</code></td>
+<td><code>"22"</code> / <code>"1,2,3"</code></td>
+<td>缺失集列表</td>
+<td>CSV 字符串，仅在边界转 int</td>
+</tr>
+<tr>
+<td><code>TRANSFER_HISTORY</code></td>
+<td><code>SEASON_EPISODE</code></td>
+<td><code>"S23 E02"</code> / <code>"S23 E01-E05"</code> / <code>"S23"</code></td>
+<td>转移历史</td>
+<td>业务查询靠 <code>LIKE</code>/正则</td>
+</tr>
+<tr>
+<td><code>DOWNLOAD_HISTORY</code></td>
+<td><code>SE</code></td>
+<td><code>"S23 E02"</code></td>
+<td>下载历史</td>
+<td>去重/连续集计算靠字符串</td>
+</tr>
+<tr>
+<td><code>SEARCH_RESULT_INFO</code></td>
+<td><code>SEASON</code> / <code>EPISODE</code> / <code>ES_STRING</code></td>
+<td><code>"S23"</code> / <code>"E02"</code></td>
+<td>搜索结果</td>
+<td>分组/过滤靠字符串</td>
+</tr>
+<tr>
+<td><code>LIBRARY_MEDIA_METADATA</code></td>
+<td><code>SEASON</code> / <code>EPISODE</code></td>
+<td><code>"S23"</code> / <code>"E02"</code></td>
+<td>库内元数据缓存</td>
+<td>无稳定数值键</td>
+</tr>
+<tr>
+<td><code>MediaEpisodeTransferredPayload</code></td>
+<td><code>season</code></td>
+<td><code>"23"</code></td>
+<td>订阅进度事件</td>
+<td>事件不是数字，消费方自行解析</td>
+</tr>
+<tr>
+<td>各 service/handler</td>
+<td>局部解析</td>
+<td><code>replace("S","")</code>、<code>split("E")</code></td>
+<td>订阅/转移/下载</td>
+<td>解析逻辑分散，易漏格式</td>
+</tr>
+</tbody>
+</table>
+<p><code>MEDIA_LIFECYCLE</code>（<code>SEASON</code> / <code>EPISODE</code>）与 <code>MEDIA_SERIES_SEASON</code>
+（<code>SEASON_NUMBER</code>）已经是整数，不在本次改造范围内，只作为目标模型参考。</p>
+<h2 id="2-目标模型与边界规则">2. 目标模型与边界规则<a class="headerlink" href="#2-目标模型与边界规则" title="Permanent link">¶</a></h2>
+<h3 id="21-统一入口">2.1 统一入口<a class="headerlink" href="#21-统一入口" title="Permanent link">¶</a></h3>
+<p>所有季/集解析、格式化必须经过 <code>app/domain/season.py</code>：</p>
+<ul>
+<li><code>season_number(value) -&gt; int | None</code></li>
+<li><code>season_numbers(value) -&gt; list[int]</code>（支持 <code>S01-S03</code>）</li>
+<li><code>season_key(value) -&gt; str</code>（<code>S##</code>，仅显示/兼容）</li>
+<li><code>season_label(value) -&gt; str</code></li>
+<li><code>episode_number(value) -&gt; int | None</code></li>
+<li><code>episode_range(value) -&gt; (start, end)</code></li>
+<li><code>episode_label(start, end) -&gt; str</code></li>
+<li><code>season_episode_label(season, episode, end) -&gt; str</code></li>
+<li><code>parse_season_episode(value) -&gt; (season, episode_start, episode_end)</code></li>
+<li><code>parse_episode_numbers(value) -&gt; list[int]</code></li>
+<li><code>serialize_episode_numbers(values) -&gt; str</code>（仅存储编码）</li>
+</ul>
+<p>禁止在业务层出现 <code>replace("S", "")</code>、<code>lstrip("S")</code>、<code>int(str(...))</code> 形式的
+季号解析。</p>
+<h3 id="22-各层规则">2.2 各层规则<a class="headerlink" href="#22-各层规则" title="Permanent link">¶</a></h3>
+<table>
+<thead>
+<tr>
+<th>层</th>
+<th>规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>解析入口（站点/种子名）</td>
+<td>允许读取显示字符串，但立即转为数字；只转换一次</td>
+</tr>
+<tr>
+<td>领域实体/事件</td>
+<td>季 <code>season_number: int</code>，集 <code>episode_number: int</code>，范围 <code>episode_end: int \| None</code></td>
+</tr>
+<tr>
+<td>仓储查询</td>
+<td>一律使用 <code>*_NUMBER</code> 数值列；不得用旧字符串列做业务比较</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td>新增 <code>SEASON_NUMBER</code> / <code>EPISODE_NUMBER</code> / <code>EPISODE_END</code>；旧列保留为显示字段</td>
+</tr>
+<tr>
+<td>API/DTO</td>
+<td>可返回 <code>season</code> / <code>season_episode</code> 显示字符串，同时提供 <code>season_number</code> / <code>episode_number</code> / <code>episode_end</code></td>
+</tr>
+<tr>
+<td>前端</td>
+<td>提交可用数字或显示字符串；展示优先使用后端返回的 label/显示字段</td>
+</tr>
+</tbody>
+</table>
+<h3 id="23-季包范围未知">2.3 季包、范围、未知<a class="headerlink" href="#23-季包范围未知" title="Permanent link">¶</a></h3>
+<ul>
+<li>季包（<code>S23</code>）：<code>season_number=23</code>，<code>episode_number=NULL</code>，<code>episode_end=NULL</code>。</li>
+<li>单集（<code>S23 E02</code>）：<code>(23, 2, 2)</code>。</li>
+<li>范围（<code>S23 E01-E05</code>）：<code>(23, 1, 5)</code>。</li>
+<li>纯季号（旧列 <code>"23"</code>）：视为季号，不当作集号。</li>
+<li>无法解析：数值列留空，旧显示字符串原样保留，不静默丢失。</li>
+<li>电影/无季集：数值列 <code>NULL</code>。</li>
+</ul>
+<h2 id="3-迁移映射">3. 迁移映射<a class="headerlink" href="#3-迁移映射" title="Permanent link">¶</a></h2>
+<p>Alembic revision：<code>a7d1434b2c63</code>（<code>season episode numeric model</code>）。</p>
+<p>新增列：</p>
+<table>
+<thead>
+<tr>
+<th>表</th>
+<th>新增列</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SUBSCRIBE_TVS</code></td>
+<td><code>SEASON_NUMBER</code></td>
+</tr>
+<tr>
+<td><code>SUBSCRIBE_HISTORY</code></td>
+<td><code>SEASON_NUMBER</code></td>
+</tr>
+<tr>
+<td><code>SUBSCRIBE_TORRENTS</code></td>
+<td><code>SEASON_NUMBER</code>、<code>EPISODE_NUMBER</code>、<code>EPISODE_END</code></td>
+</tr>
+<tr>
+<td><code>TRANSFER_HISTORY</code></td>
+<td><code>SEASON_NUMBER</code>、<code>EPISODE_NUMBER</code>、<code>EPISODE_END</code></td>
+</tr>
+<tr>
+<td><code>DOWNLOAD_HISTORY</code></td>
+<td><code>SEASON_NUMBER</code>、<code>EPISODE_NUMBER</code>、<code>EPISODE_END</code></td>
+</tr>
+<tr>
+<td><code>SEARCH_RESULT_INFO</code></td>
+<td><code>SEASON_NUMBER</code>、<code>EPISODE_NUMBER</code>、<code>EPISODE_END</code></td>
+</tr>
+<tr>
+<td><code>LIBRARY_MEDIA_METADATA</code></td>
+<td><code>SEASON_NUMBER</code>、<code>EPISODE_NUMBER</code>、<code>EPISODE_END</code></td>
+</tr>
+</tbody>
+</table>
+<p>回填规则：</p>
+<table>
+<thead>
+<tr>
+<th>旧值示例</th>
+<th>新值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"S23"</code> / <code>"23"</code> / <code>"Season 23"</code> / <code>"第23季"</code></td>
+<td><code>SEASON_NUMBER=23</code>，显示列规范化为 <code>"S23"</code></td>
+</tr>
+<tr>
+<td><code>"S23 E02"</code> / <code>"S23E02"</code></td>
+<td><code>(23, 2, 2)</code>，显示 <code>"S23 E02"</code></td>
+</tr>
+<tr>
+<td><code>"S23 E01-E05"</code> / <code>"S23E01-E05"</code></td>
+<td><code>(23, 1, 5)</code>，显示 <code>"S23 E01-E05"</code></td>
+</tr>
+<tr>
+<td><code>"S23"</code>（季包）</td>
+<td><code>(23, NULL, NULL)</code></td>
+</tr>
+<tr>
+<td><code>"22,23"</code>（缺失集 CSV）</td>
+<td>保持 <code>EPISODES="22,23"</code>，读取时用 <code>parse_episode_numbers</code> 转 int</td>
+</tr>
+<tr>
+<td><code>""</code> / <code>NULL</code> / 无法解析</td>
+<td>数值列 <code>NULL</code>，显示列原样保留</td>
+</tr>
+</tbody>
+</table>
+<p>其他约束：</p>
+<ul>
+<li>SQLite 与 MySQL 均支持新增 nullable int 列；<code>downgrade</code> 使用
+  <code>batch_alter_table</code> 删除列，兼容不支持直接 <code>DROP COLUMN</code> 的 SQLite 版本。</li>
+<li>迁移不做删除，旧显示列可随时回滚读取。</li>
+<li>迁移前不重写业务数据，只回填数值列并规范化可解析的显示值。</li>
+</ul>
+<h2 id="4-api--前端兼容策略">4. API / 前端兼容策略<a class="headerlink" href="#4-api--前端兼容策略" title="Permanent link">¶</a></h2>
+<ul>
+<li>新增数值字段命名：<code>season_number</code>、<code>episode_number</code>、<code>episode_end</code>。</li>
+<li>保留显示字段：<code>season</code> / <code>season_episode</code> / <code>se</code> / <code>es_string</code>。</li>
+<li>前端请求 <code>season</code> 可传 <code>int</code> 或 <code>"S23"</code>，后端在 API 边界统一转数字。</li>
+<li>订阅列表/转移历史/下载历史同时返回显示字符串与数值字段；前端不需要解析字符串。</li>
+<li>旧客户端继续读取显示字段不受影响。</li>
+</ul>
+<h2 id="5-分阶段实施">5. 分阶段实施<a class="headerlink" href="#5-分阶段实施" title="Permanent link">¶</a></h2>
+<ol>
+<li><strong>领域层</strong>：新增 <code>app/domain/season.py</code> 数字模型；<code>episode_utils</code> 委托解析。</li>
+<li><strong>数据库</strong>：新增数值列 + 回填迁移（本 ADR revision）。</li>
+<li><strong>订阅链路</strong>：订阅查询/进度/缺失集/完成定稿全部使用 <code>SEASON_NUMBER</code>；
+   转移完成事件改为携带 <code>season_number</code>。</li>
+<li><strong>转移/下载链路</strong>：转移历史、下载历史写入数量列；连续集计算优先读数值列。</li>
+<li><strong>搜索/媒体库</strong>：搜索结果、库内元数据写入数量列。</li>
+<li><strong>API/DTO</strong>：补充数值字段，保留显示字段。</li>
+<li><strong>清理</strong>：移除业务层字符串比较与手写解析。</li>
+</ol>
+<p>当前已完成第 1–5 的核心链路与第 6 的部分字段；<code>SUBSCRIBE_TV_EPISODES</code>
+仍以 CSV 作为集合编码（非业务比较字符串），后续可评估独立子表。</p>
+<h2 id="6-回滚策略">6. 回滚策略<a class="headerlink" href="#6-回滚策略" title="Permanent link">¶</a></h2>
+<ul>
+<li>迁移 <code>downgrade</code> 删除新增数值列，旧显示列保留，应用可回退到旧版本读取。</li>
+<li>新旧代码可共存：旧代码只读显示列；新代码在数值列为空时对旧数据做一次性
+  解析兜底（仅迁移过渡期，后续可移除）。</li>
+<li>不在迁移中删除/重写历史记录，避免不可逆数据丢失。</li>
+</ul>
+<h2 id="7-验证">7. 验证<a class="headerlink" href="#7-验证" title="Permanent link">¶</a></h2>
+<ul>
+<li><code>uv run ruff check src tests</code></li>
+<li><code>uv run pyright src/ tests/</code></li>
+<li><code>uv run pytest tests/ -q</code></li>
+<li>临时库 <code>uv run alembic upgrade head</code>、<code>uv run alembic check</code></li>
+<li>前端如有字段改动：<code>pnpm --dir apps/nexus-media exec vue-tsc --noEmit --skipLibCheck</code></li>
+</ul>
+<h2 id="8-风险与未覆盖项">8. 风险与未覆盖项<a class="headerlink" href="#8-风险与未覆盖项" title="Permanent link">¶</a></h2>
+<ul>
+<li><code>SUBSCRIBE_TV_EPISODES.EPISODES</code> 仍为 CSV 编码，但所有读写已通过
+  <code>parse_episode_numbers</code> / <code>serialize_episode_numbers</code>，不参与字符串比较。</li>
+<li>订阅表唯一索引仍建立在显示列 <code>SEASON</code> 上；新写入始终使用规范 <code>S##</code>，
+  数值列另建普通索引。后续可评估迁移为 <code>SEASON_NUMBER</code> 唯一索引。</li>
+<li>部分第三方站点解析器内部仍保留字符号格式化逻辑，属于解析入口，不进入业务比较。</li>
+<li>旧数据在迁移失败/无法解析时数值列为空，业务层保留显示列兜底；应在后续版本
+  观察 <code>SEASON_NUMBER IS NULL</code> 的残留量并清理。</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden="">
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"></path></svg>
+  回到页面顶部
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "search.highlight", "search.suggest", "content.action.edit", "content.tabs.link", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  
+<script id="init-glightbox">const lightbox = GLightbox({"touchNavigation": true, "loop": false, "zoomable": true, "draggable": true, "openEffect": "zoom", "closeEffect": "zoom", "slideEffect": "slide"});
+document$.subscribe(()=>{ lightbox.reload(); });
+</script></body></html>

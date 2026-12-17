@@ -1,0 +1,1955 @@
+<!DOCTYPE html><html lang="zh" class="no-js"><head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Nexus Media 多功能媒体库管理工具使用文档">
+      
+      
+      
+        <link rel="canonical" href="https://linyuan0213.github.io/nexus-media/design/plugin-storage/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+    
+    
+      
+        <title>插件存储设计（v1） - Nexus Media 文档</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  <link href="../../assets/stylesheets/glightbox.min.css" rel="stylesheet"><script src="../../assets/javascripts/glightbox.min.js"></script><style id="glightbox-style">
+            html.glightbox-open { overflow: initial; height: 100%; }
+            .gslide-title { margin-top: 0px; user-select: text; }
+            .gslide-desc { color: #666; user-select: text; }
+            .gslide-image img { background: white; }
+            .gscrollbar-fixer { padding-right: 15px; }
+            .gdesc-inner { font-size: 0.75rem; }
+            body[data-md-color-scheme="slate"] .gdesc-inner { background: var(--md-default-bg-color); }
+            body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
+            body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
+        </style></head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#插件存储设计v1" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href="../.." title="Nexus Media 文档" class="md-header__button md-logo" aria-label="Nexus Media 文档" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"></path></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"></path></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Nexus Media 文档
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              插件存储设计（v1）
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo" aria-label="切换到深色模式" type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="切换到深色模式" for="__palette_1" hidden="">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"></path></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo" aria-label="切换到浅色模式" type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="切换到浅色模式" for="__palette_0" hidden="">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"></path></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"></path></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required="">
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"></path></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"></path></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"></path></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix="">
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/linyuan0213/nexus-media" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"></path></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Nexus Media 文档" class="md-nav__button md-logo" aria-label="Nexus Media 文档" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"></path></svg>
+
+    </a>
+    Nexus Media 文档
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/linyuan0213/nexus-media" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"></path></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix="">
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    首页
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安装部署
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3">
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    使用指南
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    使用指南
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix="">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    基础配置
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 助手
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    资源搜索与探索
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../sites/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    站点配置
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../filter_rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    过滤规则
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../download_management/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    下载管理
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../downloaders/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    下载器配置
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../media_servers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    媒体服务器
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../directory_sync/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    目录同步
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../media_library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    媒体库
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../media_organization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    媒体整理
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../rss/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RSS 订阅
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../indexers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    索引器配置
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../notifications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    通知渠道配置
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../message_templates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    消息通知模板
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../service/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    服务与调度
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    存储后端
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../users/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    用户与权限
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4">
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    插件
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    插件
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix="">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    插件使用
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../plugin_development_guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    插件开发
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5">
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    开发者
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    开发者
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix="">
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    本地开发
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构文档
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agent-mvp-detailed-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 助手设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    常见问题
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    更新日志
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix="">
+      
+        <li class="md-nav__item">
+  <a href="#1-storagepy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. storage.py
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. storage.py">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#11-构造与-url" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.1 构造与 URL
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#12-engine-与-pragma" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.2 Engine 与 PRAGMA
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#13-begin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.3 begin()
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#14-migrate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.4 migrate()
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#15-backup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.5 backup()
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#16-close-与-fork" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.6 close() 与 fork
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-private_metadata-表结构" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. private_metadata 表结构
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-读写路径" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 读写路径
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. 读写路径">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#31-快照-enrich" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.1 快照 enrich
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#32-管理写操作" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2 管理写操作
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#33-nfo-索引" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.3 NFO 索引
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#34-nfo-apply" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.4 NFO apply
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#35-一次性修复-canonical-raw_name" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.5 一次性修复 canonical raw_name
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#36-每日-reconcile" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.6 每日 reconcile
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-json--sqlite-迁移" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. JSON → SQLite 迁移
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-备份与系统备份" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 备份与系统备份
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-测试" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 测试
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-非目标" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. 非目标
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-已知框架边界" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. 已知框架边界
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/linyuan0213/nexus-media/edit/master/docs/design/plugin-storage.md" title="编辑此页" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"></path></svg>
+    </a>
+  
+  
+
+
+<h1 id="插件存储设计v1">插件存储设计（v1）<a class="headerlink" href="#插件存储设计v1" title="Permanent link">¶</a></h1>
+<ul>
+<li>关联：ADR-030（v1 精简版）</li>
+<li>范围：<code>src/app/plugin_sdk/storage.py</code>、<code>private_metadata</code> 插件迁移</li>
+<li>原则：SDK 只给连接、跑迁移、做备份；不做 KV、导入导出、共享、恢复 API、错误分类。</li>
+</ul>
+<h2 id="1-storagepy">1. <code>storage.py</code><a class="headerlink" href="#1-storagepy" title="Permanent link">¶</a></h2>
+<h3 id="11-构造与-url">1.1 构造与 URL<a class="headerlink" href="#11-构造与-url" title="Permanent link">¶</a></h3>
+<p>每个插件一个 <code>PluginStorage</code>，由 <code>PluginContext</code> 懒创建：</p>
+<div class="highlight"><pre><span></span><code><span class="n">_ENGINES</span><span class="p">:</span> <span class="n">weakref</span><span class="o">.</span><span class="n">WeakSet</span><span class="p">[</span><span class="n">Engine</span><span class="p">]</span> <span class="o">=</span> <span class="n">weakref</span><span class="o">.</span><span class="n">WeakSet</span><span class="p">()</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">PluginStorage</span><span class="p">:</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">plugin_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">data_dir</span><span class="p">:</span> <span class="n">Path</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">plugin_id</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data_dir</span> <span class="o">=</span> <span class="n">plugin_id</span><span class="p">,</span> <span class="n">data_dir</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_engine</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_path</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">data_dir</span> <span class="o">/</span> <span class="s2">"storage.sqlite3"</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_ensure_engine</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_engine</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_init_engine</span><span class="p">()</span>
+</code></pre></div>
+<p>URL 留替换点，但 v1 只实现 SQLite：</p>
+<div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">_url</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+    <span class="n">template</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="s2">"NEXUS_PLUGIN_STORAGE_URL"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">template</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">template</span><span class="o">.</span><span class="n">format</span><span class="p">(</span><span class="n">plugin_id</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">plugin_id</span><span class="p">,</span> <span class="n">data_dir</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_data_dir</span><span class="p">)</span>
+    <span class="k">return</span> <span class="sa">f</span><span class="s2">"sqlite:///</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_path</span><span class="si">}</span><span class="s2">"</span>
+</code></pre></div>
+<ul>
+<li>环境变量模板未设置时固定 <code>sqlite:///.../storage.sqlite3</code>。</li>
+<li>非 SQLite URL 在 v1 直接 <code>NotImplementedError</code>；不预建 MySQL/Postgres 后端。</li>
+<li>不新增 manifest 配置；路径不可由插件自定义。</li>
+<li><code>path</code> 只读返回 <code>self._path</code>。</li>
+</ul>
+<h3 id="12-engine-与-pragma">1.2 Engine 与 PRAGMA<a class="headerlink" href="#12-engine-与-pragma" title="Permanent link">¶</a></h3>
+<div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">_init_engine</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+    <span class="n">engine</span> <span class="o">=</span> <span class="n">create_engine</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_url</span><span class="p">(),</span> <span class="n">poolclass</span><span class="o">=</span><span class="n">NullPool</span><span class="p">,</span> <span class="n">connect_args</span><span class="o">=</span><span class="p">{</span><span class="s2">"timeout"</span><span class="p">:</span> <span class="mi">5</span><span class="p">})</span>
+    <span class="n">_ENGINES</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">engine</span><span class="p">)</span>
+    <span class="nd">@event</span><span class="o">.</span><span class="n">listens_for</span><span class="p">(</span><span class="n">engine</span><span class="p">,</span> <span class="s2">"connect"</span><span class="p">)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_pragmas</span><span class="p">(</span><span class="n">dbapi_conn</span><span class="p">,</span> <span class="n">_</span><span class="p">):</span>
+        <span class="n">cur</span> <span class="o">=</span> <span class="n">dbapi_conn</span><span class="o">.</span><span class="n">cursor</span><span class="p">()</span>
+        <span class="n">cur</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"PRAGMA foreign_keys=ON"</span><span class="p">)</span>
+        <span class="n">cur</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"PRAGMA busy_timeout=5000"</span><span class="p">)</span>
+        <span class="n">cur</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"PRAGMA synchronous=NORMAL"</span><span class="p">)</span>
+        <span class="n">cur</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+    <span class="n">mode</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="s2">"NEXUS_PLUGIN_STORAGE_JOURNAL"</span><span class="p">,</span> <span class="s2">"wal"</span><span class="p">)</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span>
+    <span class="n">mode</span> <span class="o">=</span> <span class="n">mode</span> <span class="k">if</span> <span class="n">mode</span> <span class="ow">in</span> <span class="p">{</span><span class="s2">"wal"</span><span class="p">,</span> <span class="s2">"delete"</span><span class="p">}</span> <span class="k">else</span> <span class="s2">"wal"</span>
+    <span class="k">with</span> <span class="n">engine</span><span class="o">.</span><span class="n">connect</span><span class="p">()</span> <span class="k">as</span> <span class="n">conn</span><span class="p">:</span>
+        <span class="n">got</span> <span class="o">=</span> <span class="n">conn</span><span class="o">.</span><span class="n">exec_driver_sql</span><span class="p">(</span><span class="sa">f</span><span class="s2">"PRAGMA journal_mode=</span><span class="si">{</span><span class="n">mode</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span><span class="o">.</span><span class="n">scalar_one</span><span class="p">()</span>
+    <span class="k">if</span> <span class="nb">str</span><span class="p">(</span><span class="n">got</span><span class="p">)</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span> <span class="o">!=</span> <span class="n">mode</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"journal_mode mismatch; set NEXUS_PLUGIN_STORAGE_JOURNAL=delete on non-local disk"</span><span class="p">)</span>
+    <span class="bp">self</span><span class="o">.</span><span class="n">_engine</span> <span class="o">=</span> <span class="n">engine</span>
+</code></pre></div>
+<ul>
+<li><code>journal_mode</code> 只在 Engine 初始化时设置一次；connect 事件只设 <code>foreign_keys</code>、<code>busy_timeout</code>、<code>synchronous</code>。</li>
+<li>v1 默认 <code>WAL</code>，不自动探测/切换。非本地盘显式 <code>NEXUS_PLUGIN_STORAGE_JOURNAL=delete</code>；设置失败直接报错，避免并发写时因瞬时 <code>database is locked</code> 误切模式。</li>
+<li>v1 只承诺本地盘；网络盘/多机共享不在支持范围。</li>
+<li>不设置 <code>cache_size</code>、<code>mmap_size</code>、<code>wal_autocheckpoint</code>、慢查询日志；先保持最小配置。</li>
+</ul>
+<h3 id="13-begin">1.3 <code>begin()</code><a class="headerlink" href="#13-begin" title="Permanent link">¶</a></h3>
+<div class="highlight"><pre><span></span><code><span class="nd">@contextmanager</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">begin</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+    <span class="bp">self</span><span class="o">.</span><span class="n">_ensure_engine</span><span class="p">()</span>
+    <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_engine</span><span class="o">.</span><span class="n">connect</span><span class="p">()</span><span class="o">.</span><span class="n">execution_options</span><span class="p">(</span><span class="n">isolation_level</span><span class="o">=</span><span class="s2">"AUTOCOMMIT"</span><span class="p">)</span> <span class="k">as</span> <span class="n">conn</span><span class="p">:</span>
+        <span class="n">conn</span><span class="o">.</span><span class="n">exec_driver_sql</span><span class="p">(</span><span class="s2">"BEGIN IMMEDIATE"</span><span class="p">)</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="k">yield</span> <span class="n">conn</span>
+        <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+            <span class="n">conn</span><span class="o">.</span><span class="n">exec_driver_sql</span><span class="p">(</span><span class="s2">"ROLLBACK"</span><span class="p">)</span>
+            <span class="k">raise</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">conn</span><span class="o">.</span><span class="n">exec_driver_sql</span><span class="p">(</span><span class="s2">"COMMIT"</span><span class="p">)</span>
+</code></pre></div>
+<ul>
+<li>统一发 <code>BEGIN IMMEDIATE</code>，不新增 API；读也用它，避免 deferred 读事务升级写事务时出现 <code>SQLITE_BUSY_SNAPSHOT</code>。</li>
+<li>代价是读事务也会短暂持有写锁；v1 接受，读多写多时由业务缩短事务。</li>
+<li>退出自动 commit；异常自动 rollback。</li>
+<li>不提供 <code>transaction(mode=...)</code>、savepoint、重试层。</li>
+</ul>
+<h3 id="14-migrate">1.4 <code>migrate()</code><a class="headerlink" href="#14-migrate" title="Permanent link">¶</a></h3>
+<div class="highlight"><pre><span></span><code><span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">Migration</span><span class="p">:</span>
+    <span class="n">version</span><span class="p">:</span> <span class="nb">int</span>
+    <span class="n">sql</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">migrate</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">migrations</span><span class="p">):</span>
+    <span class="n">items</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">migrations</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">m</span><span class="p">:</span> <span class="n">m</span><span class="o">.</span><span class="n">version</span><span class="p">)</span>
+    <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">begin</span><span class="p">()</span> <span class="k">as</span> <span class="n">conn</span><span class="p">:</span>
+        <span class="n">current</span> <span class="o">=</span> <span class="n">conn</span><span class="o">.</span><span class="n">exec_driver_sql</span><span class="p">(</span><span class="s2">"PRAGMA user_version"</span><span class="p">)</span><span class="o">.</span><span class="n">scalar_one</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">items</span> <span class="ow">and</span> <span class="n">current</span> <span class="o">&gt;</span> <span class="n">items</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">version</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"schema </span><span class="si">{</span><span class="n">current</span><span class="si">}</span><span class="s2"> &gt; code </span><span class="si">{</span><span class="n">items</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">version</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="n">items</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">m</span><span class="o">.</span><span class="n">version</span> <span class="o">&lt;=</span> <span class="n">current</span><span class="p">:</span>
+                <span class="k">continue</span>
+            <span class="k">for</span> <span class="n">stmt</span> <span class="ow">in</span> <span class="p">([</span><span class="n">m</span><span class="o">.</span><span class="n">sql</span><span class="p">]</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">m</span><span class="o">.</span><span class="n">sql</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="k">else</span> <span class="n">m</span><span class="o">.</span><span class="n">sql</span><span class="p">):</span>
+                <span class="n">conn</span><span class="o">.</span><span class="n">exec_driver_sql</span><span class="p">(</span><span class="n">stmt</span><span class="p">)</span>
+            <span class="n">conn</span><span class="o">.</span><span class="n">exec_driver_sql</span><span class="p">(</span><span class="sa">f</span><span class="s2">"PRAGMA user_version=</span><span class="si">{</span><span class="nb">int</span><span class="p">(</span><span class="n">m</span><span class="o">.</span><span class="n">version</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</code></pre></div>
+<ul>
+<li>只用 <code>PRAGMA user_version</code>；不建 <code>_nm_schema</code>，不做 checksum。</li>
+<li>migration SQL 是方言相关的，按 SQLite 写；普通业务 SQL 用 <code>text()</code>，不要用 <code>exec_driver_sql</code>。</li>
+<li>migration 禁止包含 <code>VACUUM</code>、<code>journal_mode</code> 或不能在事务内执行的 PRAGMA；命中直接报错。</li>
+<li>只前向；不自动备份；升级前手动备份。</li>
+<li><code>version</code> 必须是正整数且严格递增；重复调用幂等。</li>
+<li>SQLite DDL 在事务内；任一语句失败整个 <code>migrate()</code> 回滚，<code>user_version</code> 保持旧值。</li>
+<li>修改已发布的 migration 视为事故；评审拦截，手动备份兜底。</li>
+</ul>
+<h3 id="15-backup">1.5 <code>backup()</code><a class="headerlink" href="#15-backup" title="Permanent link">¶</a></h3>
+<div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">backup</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">keep</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">3</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Path</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="bp">self</span><span class="o">.</span><span class="n">_ensure_engine</span><span class="p">()</span>
+    <span class="n">out_dir</span> <span class="o">=</span> <span class="n">settings</span><span class="o">.</span><span class="n">data_path</span> <span class="o">/</span> <span class="s2">"backups"</span> <span class="o">/</span> <span class="s2">"plugins"</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">plugin_id</span>
+    <span class="n">out_dir</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">stamp</span> <span class="o">=</span> <span class="n">datetime</span><span class="o">.</span><span class="n">now</span><span class="p">(</span><span class="n">timezone</span><span class="o">.</span><span class="n">utc</span><span class="p">)</span><span class="o">.</span><span class="n">strftime</span><span class="p">(</span><span class="s2">"%Y%m</span><span class="si">%d</span><span class="s2">T%H%M%SZ"</span><span class="p">)</span>
+    <span class="n">target</span> <span class="o">=</span> <span class="n">out_dir</span> <span class="o">/</span> <span class="sa">f</span><span class="s2">"storage-</span><span class="si">{</span><span class="n">stamp</span><span class="si">}</span><span class="s2">-</span><span class="si">{</span><span class="n">uuid4</span><span class="p">()</span><span class="o">.</span><span class="n">hex</span><span class="p">[:</span><span class="mi">6</span><span class="p">]</span><span class="si">}</span><span class="s2">.sqlite3"</span>
+    <span class="n">tmp</span> <span class="o">=</span> <span class="n">out_dir</span> <span class="o">/</span> <span class="sa">f</span><span class="s2">".</span><span class="si">{</span><span class="n">target</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">.tmp"</span>
+    <span class="n">tmp</span><span class="o">.</span><span class="n">unlink</span><span class="p">(</span><span class="n">missing_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">raw</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_engine</span><span class="o">.</span><span class="n">raw_connection</span><span class="p">()</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">src</span> <span class="o">=</span> <span class="n">raw</span><span class="o">.</span><span class="n">driver_connection</span>
+        <span class="n">dst</span> <span class="o">=</span> <span class="n">sqlite3</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">tmp</span><span class="p">)</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">src</span><span class="o">.</span><span class="n">backup</span><span class="p">(</span><span class="n">dst</span><span class="p">)</span>
+        <span class="k">finally</span><span class="p">:</span>
+            <span class="n">dst</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+    <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+        <span class="n">tmp</span><span class="o">.</span><span class="n">unlink</span><span class="p">(</span><span class="n">missing_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="k">raise</span>
+    <span class="k">finally</span><span class="p">:</span>
+        <span class="n">raw</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+    <span class="n">tmp</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">target</span><span class="p">)</span>
+    <span class="n">_prune</span><span class="p">(</span><span class="n">out_dir</span><span class="p">,</span> <span class="n">keep</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">target</span>
+</code></pre></div>
+<ul>
+<li>默认 <code>sqlite3.Connection.backup()</code>；它不开启 SQL 事务。若退化为 <code>VACUUM INTO</code>，必须 AUTOCOMMIT、目标不存在、失败清理临时文件；<code>?</code> 绑定必须由测试覆盖（本地 SQLite 3.45 已验证，但不依赖未测版本）。</li>
+<li>禁止 <code>copy2(storage.sqlite3)</code>，禁止只复制主文件。</li>
+<li>不生成 manifest、不算 sha256、不做恢复 API。</li>
+<li><code>keep&lt;=0</code> 视为不清理；默认 3。清理按 mtime 从旧到新。</li>
+<li>恢复：停插件 → 删除 <code>storage.sqlite3-wal</code> / <code>-shm</code> → 用备份覆盖 <code>storage.sqlite3</code> → 启动。人工确认备份版本。</li>
+</ul>
+<h3 id="16-close-与-fork">1.6 <code>close()</code> 与 fork<a class="headerlink" href="#16-close-与-fork" title="Permanent link">¶</a></h3>
+<div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+    <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_engine</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_engine</span><span class="o">.</span><span class="n">dispose</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_engine</span> <span class="o">=</span> <span class="kc">None</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_after_fork</span><span class="p">():</span>
+    <span class="k">for</span> <span class="n">engine</span> <span class="ow">in</span> <span class="nb">list</span><span class="p">(</span><span class="n">_ENGINES</span><span class="p">):</span>
+        <span class="n">engine</span><span class="o">.</span><span class="n">dispose</span><span class="p">(</span><span class="n">close</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+    <span class="n">_ENGINES</span><span class="o">.</span><span class="n">clear</span><span class="p">()</span>
+
+<span class="n">os</span><span class="o">.</span><span class="n">register_at_fork</span><span class="p">(</span><span class="n">after_in_child</span><span class="o">=</span><span class="n">_after_fork</span><span class="p">)</span>
+</code></pre></div>
+<ul>
+<li>目前 <code>PluginContext</code> 没有 <code>close()</code>，<code>sandbox.unload()</code> 也没调用；实现时必须新增 <code>PluginContext.close()</code>（内部 <code>storage.close()</code>），并在 <code>unload()</code> 的 <code>on_disable</code> 之后、<code>_cleanup_modules()</code> 之前对 <code>ctx</code> 调用（即使 instance 不存在）。<code>reload()</code> 走 <code>unload()</code>，自然覆盖。</li>
+<li><code>on_disable</code> 抛异常也要在 <code>finally</code> 中 close，避免 Engine 泄漏。</li>
+<li>模块级 <code>WeakSet</code> 记录 Engine；fork 后子进程 <code>dispose(close=False)</code>，避免复用父进程连接。</li>
+<li>不做跨线程连接管理；SQLAlchemy <code>NullPool</code> 每次借出/归还连接，线程安全由 Engine 负责。</li>
+</ul>
+<h2 id="2-private_metadata-表结构">2. <code>private_metadata</code> 表结构<a class="headerlink" href="#2-private_metadata-表结构" title="Permanent link">¶</a></h2>
+<p>五张业务表 + 单行 <code>state</code> 表，字段保持最小：</p>
+<div class="highlight"><pre><span></span><code><span class="k">CREATE</span><span class="w"> </span><span class="k">TABLE</span><span class="w"> </span><span class="n">actress</span><span class="w"> </span><span class="p">(</span>
+<span class="w">    </span><span class="n">id</span><span class="w">           </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">PRIMARY</span><span class="w"> </span><span class="k">KEY</span><span class="p">,</span><span class="w">          </span><span class="c1">-- 不可变；旧 JSON key 或稳定生成</span>
+<span class="w">    </span><span class="n">name</span><span class="w">         </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span>
+<span class="w">    </span><span class="n">name_norm</span><span class="w">    </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">UNIQUE</span><span class="p">,</span><span class="w">      </span><span class="c1">-- canonical 查找/跨表冲突检查</span>
+<span class="w">    </span><span class="n">image_url</span><span class="w">    </span><span class="nb">TEXT</span><span class="p">,</span>
+<span class="w">    </span><span class="n">locked</span><span class="w">       </span><span class="nb">INTEGER</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">DEFAULT</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<span class="w">    </span><span class="n">sources_json</span><span class="w"> </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">DEFAULT</span><span class="w"> </span><span class="s1">'{}'</span><span class="p">,</span>
+<span class="w">    </span><span class="n">revision</span><span class="w">     </span><span class="nb">INTEGER</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">DEFAULT</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+<span class="w">    </span><span class="n">updated_at</span><span class="w">   </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span>
+<span class="p">);</span>
+
+<span class="k">CREATE</span><span class="w"> </span><span class="k">TABLE</span><span class="w"> </span><span class="n">actress_alias</span><span class="w"> </span><span class="p">(</span>
+<span class="w">    </span><span class="n">actress_id</span><span class="w"> </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">REFERENCES</span><span class="w"> </span><span class="n">actress</span><span class="p">(</span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="k">DELETE</span><span class="w"> </span><span class="k">CASCADE</span><span class="p">,</span>
+<span class="w">    </span><span class="k">alias</span><span class="w">      </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span>
+<span class="w">    </span><span class="n">alias_norm</span><span class="w"> </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">UNIQUE</span><span class="p">,</span>
+<span class="w">    </span><span class="k">PRIMARY</span><span class="w"> </span><span class="k">KEY</span><span class="w"> </span><span class="p">(</span><span class="n">actress_id</span><span class="p">,</span><span class="w"> </span><span class="k">alias</span><span class="p">)</span>
+<span class="p">);</span>
+
+<span class="k">CREATE</span><span class="w"> </span><span class="k">TABLE</span><span class="w"> </span><span class="k">work</span><span class="w"> </span><span class="p">(</span>
+<span class="w">    </span><span class="n">id</span><span class="w">           </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">PRIMARY</span><span class="w"> </span><span class="k">KEY</span><span class="p">,</span><span class="w">          </span><span class="c1">-- hash(root_id + "\0" + rel_path)</span>
+<span class="w">    </span><span class="n">root_id</span><span class="w">      </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span><span class="w">             </span><span class="c1">-- 媒体库根标识</span>
+<span class="w">    </span><span class="n">rel_path</span><span class="w">     </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span><span class="w">             </span><span class="c1">-- 相对库根的 NFO 路径</span>
+<span class="w">    </span><span class="n">content_id</span><span class="w">   </span><span class="nb">TEXT</span><span class="p">,</span><span class="w">                      </span><span class="c1">-- 快照 uniqueid 或文件名解析</span>
+<span class="w">    </span><span class="n">mtime_ns</span><span class="w">     </span><span class="nb">INTEGER</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span>
+<span class="w">    </span><span class="k">size</span><span class="w">         </span><span class="nb">INTEGER</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span>
+<span class="w">    </span><span class="n">applied_hash</span><span class="w"> </span><span class="nb">TEXT</span><span class="p">,</span><span class="w">                      </span><span class="c1">-- 上次写出的 canonical 结果哈希</span>
+<span class="w">    </span><span class="k">UNIQUE</span><span class="w"> </span><span class="p">(</span><span class="n">root_id</span><span class="p">,</span><span class="w"> </span><span class="n">rel_path</span><span class="p">)</span>
+<span class="p">);</span>
+
+<span class="k">CREATE</span><span class="w"> </span><span class="k">TABLE</span><span class="w"> </span><span class="n">work_actor</span><span class="w"> </span><span class="p">(</span>
+<span class="w">    </span><span class="n">work_id</span><span class="w">   </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">REFERENCES</span><span class="w"> </span><span class="k">work</span><span class="p">(</span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="k">DELETE</span><span class="w"> </span><span class="k">CASCADE</span><span class="p">,</span>
+<span class="w">    </span><span class="k">position</span><span class="w">  </span><span class="nb">INTEGER</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span><span class="w">             </span><span class="c1">-- actor 在 NFO 中的顺序</span>
+<span class="w">    </span><span class="n">raw_name</span><span class="w">  </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span><span class="w">                </span><span class="c1">-- 原始 actor 名，永不写 canonical</span>
+<span class="w">    </span><span class="n">name_norm</span><span class="w"> </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="p">,</span>
+<span class="w">    </span><span class="k">PRIMARY</span><span class="w"> </span><span class="k">KEY</span><span class="w"> </span><span class="p">(</span><span class="n">work_id</span><span class="p">,</span><span class="w"> </span><span class="k">position</span><span class="p">)</span>
+<span class="p">);</span>
+
+<span class="k">CREATE</span><span class="w"> </span><span class="k">TABLE</span><span class="w"> </span><span class="n">actress_work</span><span class="w"> </span><span class="p">(</span>
+<span class="w">    </span><span class="n">actress_id</span><span class="w">        </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">REFERENCES</span><span class="w"> </span><span class="n">actress</span><span class="p">(</span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="k">DELETE</span><span class="w"> </span><span class="k">CASCADE</span><span class="p">,</span>
+<span class="w">    </span><span class="n">work_id</span><span class="w">           </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">REFERENCES</span><span class="w"> </span><span class="k">work</span><span class="p">(</span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="k">DELETE</span><span class="w"> </span><span class="k">CASCADE</span><span class="p">,</span>
+<span class="w">    </span><span class="n">applied_revision</span><span class="w">  </span><span class="nb">INTEGER</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">DEFAULT</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<span class="w">    </span><span class="k">PRIMARY</span><span class="w"> </span><span class="k">KEY</span><span class="w"> </span><span class="p">(</span><span class="n">actress_id</span><span class="p">,</span><span class="w"> </span><span class="n">work_id</span><span class="p">)</span>
+<span class="p">);</span>
+
+<span class="k">CREATE</span><span class="w"> </span><span class="k">TABLE</span><span class="w"> </span><span class="k">state</span><span class="w"> </span><span class="p">(</span>
+<span class="w">    </span><span class="n">id</span><span class="w">          </span><span class="nb">INTEGER</span><span class="w"> </span><span class="k">PRIMARY</span><span class="w"> </span><span class="k">KEY</span><span class="w"> </span><span class="k">CHECK</span><span class="w"> </span><span class="p">(</span><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">),</span>
+<span class="w">    </span><span class="n">dirty_from</span><span class="w">  </span><span class="nb">INTEGER</span><span class="p">,</span>
+<span class="w">    </span><span class="n">dirty_names</span><span class="w"> </span><span class="nb">TEXT</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">DEFAULT</span><span class="w"> </span><span class="s1">'[]'</span>
+<span class="p">);</span>
+</code></pre></div>
+<p>索引：</p>
+<div class="highlight"><pre><span></span><code><span class="k">CREATE</span><span class="w"> </span><span class="k">INDEX</span><span class="w"> </span><span class="n">ix_actress_revision</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="n">actress</span><span class="p">(</span><span class="n">revision</span><span class="p">);</span>
+<span class="k">CREATE</span><span class="w"> </span><span class="k">INDEX</span><span class="w"> </span><span class="n">ix_work_content</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="k">work</span><span class="p">(</span><span class="n">content_id</span><span class="p">);</span>
+<span class="k">CREATE</span><span class="w"> </span><span class="k">INDEX</span><span class="w"> </span><span class="n">ix_work_actor_norm</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="n">work_actor</span><span class="p">(</span><span class="n">name_norm</span><span class="p">);</span>
+<span class="k">CREATE</span><span class="w"> </span><span class="k">INDEX</span><span class="w"> </span><span class="n">ix_actress_work_work</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="n">actress_work</span><span class="p">(</span><span class="n">work_id</span><span class="p">);</span>
+<span class="k">CREATE</span><span class="w"> </span><span class="k">INDEX</span><span class="w"> </span><span class="n">ix_actress_work_applied</span><span class="w"> </span><span class="k">ON</span><span class="w"> </span><span class="n">actress_work</span><span class="p">(</span><span class="n">applied_revision</span><span class="p">);</span>
+</code></pre></div>
+<p>说明：</p>
+<ul>
+<li><code>actress.id</code> 不可变；改名只改 <code>name</code>。旧 JSON 的 key 作为 id，避免迁移后主键漂移。</li>
+<li><code>actress.name_norm</code> 唯一；<code>actress_alias.alias_norm</code> 唯一；canonical 与 alias 的跨表冲突在同一事务内检查。</li>
+<li><code>actress.revision</code> 每次资料变更 +1；<code>actress_work.applied_revision</code> 记录该关系已应用版本。apply 只处理 <code>actress.revision &gt; applied_revision</code> 或 <code>work_actor.name_norm</code> 命中的 work，并只重建这些 work 的链接。</li>
+<li><code>work</code> 只存 <code>root_id + rel_path</code>，不存绝对路径；<code>root_id</code> 由插件配置/媒体库路由提供，运行时解析根路径再拼 <code>rel_path</code>，挂载点变化不影响 <code>id</code>。</li>
+<li><code>work.content_id</code> 从 NFO <code>&lt;uniqueid&gt;</code> 或文件名解析，用于 §3.5 查元数据快照；解析不到留空并进 unfixed。</li>
+<li><code>work.applied_hash</code> 是稳定 canonical 序列化（actor 排序、canonical 名、alias tags，不含路径）的哈希；不是全局 revision。</li>
+<li><code>state</code> 只有一行（初始化插入 id=1）；<code>dirty_from</code>/<code>dirty_names</code> 与业务数据在<strong>同一事务</strong>写入，apply 读取后比较再清空，避免崩溃丢 dirty 或覆盖并发写。</li>
+<li><code>work_actor.raw_name</code> 是重算依据；apply 只读它，不覆盖它。</li>
+<li>不保留 <code>locked_reason/at</code>、<code>last_seen_at</code>、<code>deleted_at</code>、<code>role</code>。</li>
+<li><code>actress_work</code> 是派生关系；<code>(applied_revision)</code> 建索引，30k 量级下避免过期关系扫描退化为全表。</li>
+</ul>
+<h2 id="3-读写路径">3. 读写路径<a class="headerlink" href="#3-读写路径" title="Permanent link">¶</a></h2>
+<h3 id="31-快照-enrich">3.1 快照 enrich<a class="headerlink" href="#31-快照-enrich" title="Permanent link">¶</a></h3>
+<ul>
+<li>启动/首次读时构建内存索引：<code>name_norm/alias_norm -&gt; (canonical_name, image_url, aliases)</code>。</li>
+<li>索引缓存由业务自己维护；SQLite 数据变化后由插件在写操作后重建（v1 不提供 <code>data_version</code>/token API）。</li>
+<li><code>enrich_snapshot()</code> 只做字典查找，不再 <code>json.load</code>。</li>
+<li>30k 条索引约 10–30 MB；多 worker 各一份。内存敏感时只缓存 <code>name/alias -&gt; canonical/image/aliases</code>。</li>
+</ul>
+<h3 id="32-管理写操作">3.2 管理写操作<a class="headerlink" href="#32-管理写操作" title="Permanent link">¶</a></h3>
+<ul>
+<li><code>save/delete/merge/import</code> 先拿 <code>distributed_lock</code> 的 <code>plugin:private_metadata:actress:write</code>，再 <code>with storage.begin()</code> 做短事务。</li>
+<li>写事务内同时更新 <code>state(id=1)</code>：<code>dirty_from=min(当前值, 变更演员 revision)</code>，<code>dirty_names</code> 并入<strong>旧 canonical <code>name_norm</code> + 全部旧 alias <code>norm</code></strong>；与业务数据同 commit，崩溃不丢。</li>
+<li>删除/改名/删别名时不能只加别名；否则旧 canonical 命中的 work 会漏。</li>
+<li>apply 由定时任务消费 <code>state</code>；结束时比较 dirty 值未变才清空，变了保留并再跑一轮。管理 API 不 spawn 线程。</li>
+<li><code>_backfill_wikidata_aliases</code> 仅在 <code>updated &gt; 0</code> 时 dedupe/auto_merge 并写 <code>state</code>；无变化不调用 apply。</li>
+<li>进程内 <code>threading.RLock</code> 只做快速互斥，不能替代跨进程锁。</li>
+</ul>
+<h3 id="33-nfo-索引">3.3 NFO 索引<a class="headerlink" href="#33-nfo-索引" title="Permanent link">¶</a></h3>
+<p>首次迁移做一次全库扫描：</p>
+<ul>
+<li>遍历库根 <code>*.nfo</code>，记录 <code>work.id/root_id/rel_path/content_id/mtime_ns/size</code>；</li>
+<li>解析 <code>&lt;actor&gt;&lt;name&gt;</code> 写入 <code>work_actor.raw_name</code> 和 <code>name_norm</code>；</li>
+<li>按当前映射写 <code>actress_work</code>（<code>applied_revision=0</code>），<code>applied_hash</code> 置空。</li>
+</ul>
+<p>之后：</p>
+<ul>
+<li>新刮削/入库：在 NFO 被 canonical 化之前，由后处理器把原始 actor 名写入 <code>work_actor</code>；随后 apply 再改写 NFO。</li>
+<li>重索引时若当前 actor 名是已知 canonical，不覆盖已有 <code>raw_name</code>；没有原 raw 则标记 unfixed，交人工/快照修复，禁止把 canonical 再冻结一次。</li>
+<li>外部改动由 §3.6 每日 reconcile 发现；apply 只查候选行，不做 5 分钟全库 <code>rglob</code>。</li>
+</ul>
+<h3 id="34-nfo-apply">3.4 NFO apply<a class="headerlink" href="#34-nfo-apply" title="Permanent link">¶</a></h3>
+<p>独立调度任务 <code>plugin_private_metadata_actress_apply</code>，走 <code>start_job</code> / <code>schedule_interval</code>，不 spawn 匿名线程。</p>
+<p>触发：定时任务读取 <code>state</code> 表。管理写与数据变更同事务更新；apply 成功后比较值未变才清空，变了保留并再跑一轮。</p>
+<p>算法：</p>
+<ol>
+<li>读取 <code>state</code>（<code>dirty_from</code> + <code>dirty_names</code>）；无 dirty 时直接退出。</li>
+<li>建立 <code>name_norm/alias_norm -&gt; canonical</code> 映射。</li>
+<li>只取候选 work：</li>
+<li>关系过期：<code>actress_work.applied_revision &lt; actress.revision</code>；</li>
+<li>名字命中：<code>work_actor.name_norm IN (dirty_names ∪ revision &gt;= dirty_from 的演员 name/alias norms)</code>。</li>
+<li>对候选 work 从 <code>work_actor.raw_name</code> 重新计算 expected actor 列表：能映射则 canonical + alias tags，不能映射则保留 raw；去重、排序。</li>
+<li>计算 <code>expected_hash</code>（稳定 canonical 序列化，见下）；若与 <code>work.applied_hash</code> 相同且文件 <code>mtime_ns/size</code> 未变，跳过。</li>
+<li>否则用 <code>root_id</code> 解析绝对路径，读 NFO、替换 actor 块、原子写；更新 <code>work.mtime_ns/size/applied_hash</code>。</li>
+<li>只删除并重建这些 work 的 <code>actress_work</code> 链接；每条链接写 <code>applied_revision=actress.revision</code>。</li>
+<li>文件不存在：删除 <code>work</code> 行（<code>work_actor</code>/<code>actress_work</code> 级联）。</li>
+<li>全部成功后比较并清空 <code>state</code>；若期间 dirty 又变，保留并再跑一轮。有变更时刷新一次媒体服务器/标签。</li>
+</ol>
+<p><code>applied_hash</code> 稳定序列化（不含路径）：</p>
+<div class="highlight"><pre><span></span><code><span class="n">payload</span> <span class="o">=</span> <span class="p">[</span>
+    <span class="p">{</span><span class="s2">"name"</span><span class="p">:</span> <span class="n">canonical_name</span><span class="p">,</span> <span class="s2">"aliases"</span><span class="p">:</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">alias_tags</span><span class="p">)}</span>
+    <span class="k">for</span> <span class="n">canonical_name</span><span class="p">,</span> <span class="n">alias_tags</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">expected</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">normalize_name</span><span class="p">(</span><span class="n">x</span><span class="p">[</span><span class="mi">0</span><span class="p">]))</span>
+<span class="p">]</span>
+<span class="n">hashlib</span><span class="o">.</span><span class="n">sha1</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">(</span><span class="n">payload</span><span class="p">,</span> <span class="n">ensure_ascii</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">sort_keys</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">separators</span><span class="o">=</span><span class="p">(</span><span class="s2">","</span><span class="p">,</span> <span class="s2">":"</span><span class="p">))</span><span class="o">.</span><span class="n">encode</span><span class="p">())</span><span class="o">.</span><span class="n">hexdigest</span><span class="p">()</span>
+</code></pre></div>
+<p>要点：</p>
+<ul>
+<li>删除别名或演员后，<code>work_actor.raw_name</code> 仍在；重新映射会回到 raw_name，因此可回退。</li>
+<li>apply 不修改 <code>work_actor.raw_name</code>；只改 NFO 的 actor 输出。</li>
+<li>只重建候选 work 的链接，不重建全表。</li>
+<li>NFO 运行级备份保留最近 3 次；不再保留单文件 <code>.bak-actor-auto</code> 作为常规路径。</li>
+</ul>
+<h3 id="35-一次性修复-canonical-raw_name">3.5 一次性修复 canonical raw_name<a class="headerlink" href="#35-一次性修复-canonical-raw_name" title="Permanent link">¶</a></h3>
+<p>旧逻辑会把 NFO actor 名改写成 canonical；首次索引不能直接把它冻结成 raw_name。迁移时执行一次修复：</p>
+<ol>
+<li>从旧 JSON 建立 <code>canonical_norm -&gt; aliases</code>。</li>
+<li>对 <code>work_actor.name_norm</code> 等于某个 canonical name_norm 的行：</li>
+<li>用 <code>work.content_id</code> 查元数据快照 credits，找出能映射到同一 canonical 的非 canonical 原始名；</li>
+<li>没有 <code>content_id</code>/快照时查旧 <code>.bak-actor-auto</code>；仍无候选则跳过。</li>
+<li>只有唯一候选时才回填 <code>raw_name</code>/<code>name_norm</code>；无候选、多候选或 content_id 解析失败统一写入 <code>unfixed</code> 报告，人工处理。</li>
+<li>报告 <code>repaired</code> / <code>unfixed</code> 数量和路径；未修复项不得静默标记为已应用。</li>
+</ol>
+<h3 id="36-每日-reconcile">3.6 每日 reconcile<a class="headerlink" href="#36-每日-reconcile" title="Permanent link">¶</a></h3>
+<p>独立 <code>start_job</code>，只对 <code>work</code> 表逐行 <code>stat(resolve(root_id) / rel_path)</code>，不读内容：</p>
+<ul>
+<li><code>mtime_ns/size</code> 变化：重索引 <code>work_actor</code>（遵循 §3.3 的 raw_name 规则），把该 work 的 <code>name_norm</code> 并入 <code>state.dirty_names</code>；</li>
+<li>文件不存在：删除 <code>work</code> 行（级联 links）；</li>
+<li>未变化不读 NFO；不执行全库 <code>rglob</code>；reconcile 不生成 NFO 备份，运行级备份保留 3 次（§3.4）。</li>
+</ul>
+<h2 id="4-json--sqlite-迁移">4. JSON → SQLite 迁移<a class="headerlink" href="#4-json--sqlite-迁移" title="Permanent link">¶</a></h2>
+<p>一次性导入：</p>
+<ol>
+<li>读取 <code>actress-map.json</code>，校验 <code>schema_version</code>、非空 name、alias 冲突、<code>image_url</code> 为 http/https；迁移前确认不再产生新的 <code>.bak-*</code>，旧文件已清理。</li>
+<li>计算源 JSON 的 canonical 语义哈希；导入后重新导出/计算，必须一致。</li>
+<li><code>actress.id</code> 用旧 JSON key；缺省时 <code>normalize_name(name)</code>；写 <code>name_norm=normalize_name(name)</code>、<code>revision=1</code>。</li>
+<li>每 500–1000 条一个 <code>storage.begin()</code>；重复导入按主键 upsert，幂等。</li>
+<li>alias 全量替换；<code>locked</code> 采用粘性规则：库中已 <code>locked=1</code> 时，源 <code>locked=false</code> 不清除。</li>
+<li>首次索引后执行第 3.5 节 canonical raw_name 修复；报告未修复项。</li>
+<li>导入完成后核对条目数、别名数、locked 数；失败保留 JSON 并切回 <code>json</code> 模式。</li>
+</ol>
+<p>回滚：</p>
+<ul>
+<li>插件配置 <code>actress_storage=json|sqlite</code>；迁移期默认 <code>json</code>，验证后切 <code>sqlite</code>。</li>
+<li>切回 <code>json</code> 前，由插件业务提供 <code>export_legacy_json()</code>（不是 SDK API），从 SQLite 生成最新 JSON。</li>
+<li>SQLite 打开/迁移失败：<code>fallback_to_json=true</code> 时只读 JSON、禁止写，等待人工处理；否则插件加载失败。</li>
+<li>不自动双写；需要灰度时由插件临时实现，SDK 不提供。</li>
+</ul>
+<h2 id="5-备份与系统备份">5. 备份与系统备份<a class="headerlink" href="#5-备份与系统备份" title="Permanent link">¶</a></h2>
+<ul>
+<li>框架任务遍历已加载插件，调用 <code>ctx.storage.backup(keep=3)</code>；任务本身走 <code>start_job</code>，已有调度锁。</li>
+<li>备份目录：<code>data/backups/plugins/&lt;plugin_id&gt;/</code>；不放进 <code>plugins_data</code>，避免卸载时误删。</li>
+<li><code>backup_v2</code> 目前直接复制 <code>plugins_data</code>；接入 SQLite 后必须：</li>
+<li>备份时排除活动 <code>storage.sqlite3</code>、<code>-wal</code>、<code>-shm</code>，改为包含 <code>data/backups/plugins</code>；或</li>
+<li>系统备份前先调用每个插件的 <code>storage.backup()</code>。</li>
+<li>恢复只做人工流程：停插件、删除 <code>-wal</code>/<code>-shm</code>、替换文件、启动；不实现恢复 API。</li>
+</ul>
+<h2 id="6-测试">6. 测试<a class="headerlink" href="#6-测试" title="Permanent link">¶</a></h2>
+<p>单元：</p>
+<ul>
+<li><code>migrate</code>/<code>begin</code>：空库、逐版本、重复调用、<code>user_version</code> 超前、<code>BEGIN IMMEDIATE</code>、异常 rollback。</li>
+<li><code>backup</code>/<code>close</code>/PRAGMA：<code>Connection.backup()</code>、目标存在、失败清理、保留 3 份；<code>on_disable</code> 后 close；WAL 只设一次。</li>
+<li><code>state</code>：同事务写入；apply 比较后清空；并发写期间不覆盖新 dirty。</li>
+</ul>
+<p>集成：</p>
+<ul>
+<li>30k JSON 导入 parity；重复导入幂等；locked 粘性；content_id/raw_name 修复报告。</li>
+<li>1k NFO 临时树：候选 apply、只重建命中链接、canonical 不覆盖 raw、每日 reconcile、删除别名/演员后回退。</li>
+<li>4 进程并发写；<code>integrity_check=ok</code>；无未处理 <code>database is locked</code>。</li>
+<li><code>enrich_snapshot</code> 不再读 JSON；编辑后不出现全库 <code>rglob</code>。</li>
+</ul>
+<p>性能建议：30k 导入 &lt; 15 s；冷启动索引 &lt; 300 ms；单条查询 &lt; 1 ms；<code>enrich_snapshot</code> 额外 p95 &lt; 2 ms；30k 备份 &lt; 2 s。</p>
+<h2 id="7-非目标">7. 非目标<a class="headerlink" href="#7-非目标" title="Permanent link">¶</a></h2>
+<p>不做：KV、savepoint、<code>iter_query</code>、<code>changed_since</code>、export/import、purge、stats、epoch/token、CAS、错误分类、慢查询日志、通用 upsert、manifest/sha256、恢复 API、跨插件共享、Redis 方案、Alembic-per-plugin、自动迁移备份。多实例已决定暂不开启：本期只做 SQLite 单实例，MySQL/Postgres 不在 Phase 1–2 范围，仅保留 SQLAlchemy URL 替换点。</p>
+<h2 id="8-已知框架边界">8. 已知框架边界<a class="headerlink" href="#8-已知框架边界" title="Permanent link">¶</a></h2>
+<ul>
+<li><code>register_smart_cron</code> 绕过 <code>scheduler:lock</code>；需要互斥的插件用 <code>distributed_lock</code> 或改走 <code>start_job</code>。</li>
+<li>插件手动 <code>run()</code> 的锁不覆盖实际执行；需单独修复。</li>
+<li>任务内 spawn 线程会逃逸调度锁；apply 已改为独立任务。</li>
+<li><code>backup_v2</code> 复制活动 SQLite 会得到不一致文件；按第 5 节处理。</li>
+<li>管理 API 写操作需要业务锁；SDK 不提供。</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden="">
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"></path></svg>
+  回到页面顶部
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "search.highlight", "search.suggest", "content.action.edit", "content.tabs.link", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  
+<script id="init-glightbox">const lightbox = GLightbox({"touchNavigation": true, "loop": false, "zoomable": true, "draggable": true, "openEffect": "zoom", "closeEffect": "zoom", "slideEffect": "slide"});
+document$.subscribe(()=>{ lightbox.reload(); });
+</script></body></html>
