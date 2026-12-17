@@ -86,7 +86,7 @@ class PluginSandbox:
         """根据插件类构造函数的参数名过滤依赖。"""
         try:
             params = inspect.signature(plugin_class.__init__).parameters
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return {}
         return {k: v for k, v in deps.items() if k in params}
 
@@ -458,6 +458,11 @@ class PluginSandbox:
             except Exception as e:  # noqa: BLE001 - 单个钩子失败不能阻断资源清理
                 log.error(f"[Sandbox] 插件禁用失败 {plugin_id}: {e}")
 
+        if ctx is not None:
+            with contextlib.suppress(Exception):
+                ctx.close()
+
+        if instance:
             self._instances.pop(plugin_id, None)
             self._cleanup_modules(plugin_id)
 
