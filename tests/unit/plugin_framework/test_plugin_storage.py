@@ -2,10 +2,14 @@
 
 import sqlite3
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
+import app.plugin_framework.context as context_module
 import app.plugin_sdk.storage as storage_module
+from app.plugin_framework.context import PluginContext
+from app.plugin_framework.sandbox import PluginSandbox
 from app.plugin_sdk.storage import Migration, PluginStorage
 
 
@@ -122,3 +126,42 @@ def test_non_sqlite_url_is_rejected(tmp_path, monkeypatch):
     instance = PluginStorage("demo_mysql", tmp_path / "demo_mysql")
     with pytest.raises(NotImplementedError):
         instance.migrate([Migration(1, "CREATE TABLE t(id INTEGER)")])
+
+
+def test_context_exposes_plugin_scoped_storage(tmp_path, monkeypatch):
+    monkeypatch.setattr(context_module, "settings", SimpleNamespace(data_path=str(tmp_path)))
+    closed: list[object] = []
+    monkeypatch.setattr(PluginStorage, "close", lambda self: closed.append(self.path))
+
+    ctx = PluginContext("demo")
+    storage = ctx.storage
+
+    assert isinstance(storage, PluginStorage)
+    assert storage.path == tmp_path / "plugins_data" / "demo" / "storage.sqlite3"
+    assert ctx.storage is storage
+
+    ctx.close()
+    assert closed == [storage.path]
+    assert ctx.storage is not storage
+
+
+def test_sandbox_unload_closes_context_even_when_disable_fails():
+    registry = MagicMock()
+    registry.get.return_value = None
+    sandbox = PluginSandbox(
+        registry,
+        MagicMock(),
+        MagicMock(),
+        MagicMock(),
+        MagicMock(),
+        MagicMock(),
+    )
+    ctx = MagicMock()
+    instance = MagicMock()
+    instance.on_disable.side_effect = RuntimeError("disable failed")
+    sandbox._contexts["demo"] = ctx
+    sandbox._instances["demo"] = instance
+
+    sandbox.unload("demo", uninstalling=False)
+
+    ctx.close.assert_called_once_with()
