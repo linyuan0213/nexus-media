@@ -444,31 +444,55 @@ class NfoGenerator:
         primary = snapshot.primary_provider
         if self._metadata_gateway is not None and self._metadata_gateway.provider_is_virtual(primary):
             primary = self._metadata_gateway.provider_uniqueid_fallback(primary)
-        refs = []
-        seen = set()
+        refs: list[tuple[str, str]] = []
+        seen: set[str] = set()
+
+        def _add_ref(provider: str, external_id: str) -> None:
+            provider = str(provider or "").strip()
+            external_id = str(external_id or "").strip()
+            if not provider or not external_id or provider in seen:
+                return
+            if self._metadata_gateway is not None and self._metadata_gateway.provider_is_virtual(provider):
+                return
+            seen.add(provider)
+            refs.append((provider, external_id))
+
         for ref in snapshot.refs:
-            if self._metadata_gateway is not None and self._metadata_gateway.provider_is_virtual(ref.provider):
-                continue
-            if ref.provider in seen:
-                continue
-            seen.add(ref.provider)
-            refs.append(ref)
-        default_provider = primary if any(ref.provider == primary for ref in refs) else None
+            _add_ref(getattr(ref, "provider", ""), getattr(ref, "external_id", ""))
+        identity_id = str(getattr(snapshot, "identity_id", "") or "")
+        if identity_id and identity_id != "preview" and self._metadata_gateway is not None:
+            detail_getter = getattr(self._metadata_gateway, "identity_detail", None)
+            if callable(detail_getter):
+                try:
+                    detail = detail_getter(identity_id, allow_private=True) or {}
+                except Exception:  # noqa: BLE001 - 身份映射读取失败不影响基础 NFO
+                    detail = {}
+                if not isinstance(detail, dict):
+                    detail = {}
+                for ref in detail.get("refs") or []:
+                    if isinstance(ref, dict):
+                        provider = ref.get("PROVIDER") or ref.get("provider")
+                        external_id = ref.get("EXTERNAL_ID") or ref.get("external_id")
+                    else:
+                        provider = getattr(ref, "PROVIDER", None) or getattr(ref, "provider", None)
+                        external_id = getattr(ref, "EXTERNAL_ID", None) or getattr(ref, "external_id", None)
+                    _add_ref(str(provider or ""), str(external_id or ""))
+        default_provider = primary if any(provider == primary for provider, _ in refs) else None
         if default_provider is None:
-            if any(ref.provider == "tmdb" for ref in refs):
+            if any(provider == "tmdb" for provider, _ in refs):
                 default_provider = "tmdb"
             else:
-                default_provider = refs[0].provider if refs else ""
-        for ref in refs:
-            uniqueid = DomUtils.add_node(doc, root, "uniqueid", ref.external_id)
-            uniqueid.setAttribute("type", ref.provider)
-            uniqueid.setAttribute("default", "true" if ref.provider == default_provider else "false")
-            if ref.provider == "tmdb":
-                DomUtils.add_node(doc, root, "tmdbid", ref.external_id)
-            elif ref.provider == "imdb":
-                DomUtils.add_node(doc, root, "imdbid", ref.external_id)
-            elif ref.provider == "tvdb":
-                DomUtils.add_node(doc, root, "tvdbid", ref.external_id)
+                default_provider = refs[0][0] if refs else ""
+        for provider, external_id in refs:
+            uniqueid = DomUtils.add_node(doc, root, "uniqueid", external_id)
+            uniqueid.setAttribute("type", provider)
+            uniqueid.setAttribute("default", "true" if provider == default_provider else "false")
+            if provider == "tmdb":
+                DomUtils.add_node(doc, root, "tmdbid", external_id)
+            elif provider == "imdb":
+                DomUtils.add_node(doc, root, "imdbid", external_id)
+            elif provider == "tvdb":
+                DomUtils.add_node(doc, root, "tvdbid", external_id)
 
 
 def _snapshot_value(snapshot, name, default=""):

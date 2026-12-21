@@ -21,6 +21,7 @@ import log
 from app.core.module_config import ModuleConf
 from app.core.settings import settings
 from app.db.repositories.download_repo_adapter import DownloadHistoryRepositoryAdapter
+from app.db.repositories.transfer_repository import TransferRepository
 from app.domain.enums import SystemConfigKey
 from app.domain.media_types import ProviderMediaType
 from app.infrastructure.ffmpeg import FfmpegProcessor
@@ -31,7 +32,7 @@ from app.media.display_image_policy import unwrap_display_image_url
 from app.media.fanart import Fanart
 from app.media.metadata.gateway import MetadataContext, MetadataGateway
 from app.media.metadata.images import ImageResolver
-from app.media.metadata.models import Credit, ImageAsset, MediaMetadata
+from app.media.metadata.models import Credit, ImageAsset, MediaMetadata, SeasonRecord
 from app.media.metadata.parsing import ParserChain
 from app.media.parser._metainfo import meta_info
 from app.media.service import MediaService
@@ -257,6 +258,10 @@ class Scraper:
             return None
         code = getattr(parsed, "anchor_external_id", None) or os.path.basename(file_path)
         media_info = meta_info(code, mtype=getattr(parsed, "type", None) or ProviderMediaType.MOVIE)
+        parsed_name = meta_info(os.path.basename(file_path))
+        media_info.begin_season = parsed_name.begin_season
+        media_info.begin_episode = parsed_name.begin_episode
+        media_info.end_episode = parsed_name.end_episode
         media_info.content_profile = parsed.content_profile
         media_info.anchor_provider = getattr(parsed, "anchor_provider", "") or ""
         media_info.anchor_external_id = getattr(parsed, "anchor_external_id", "") or ""
@@ -319,6 +324,7 @@ class Scraper:
                 mi = meta_info(os.path.basename(file))
                 profile_info = self._profile_media_info(file)
                 if profile_info is not None and self._metadata_gateway is not None:
+                    self._apply_stored_anchor(file, profile_info)
                     snapshot = None if force_refresh else self._latest_snapshot(profile_info)
                     if snapshot is None:
                         snapshot = self._compose(
@@ -627,15 +633,23 @@ class Scraper:
                 )
 
         season = next((item for item in snapshot.seasons if item.season_number == season_number), None)
+        season_episodes = [item for item in snapshot.episodes if item.season_number == season_number]
+        episode = select_episode(season_episodes, episode_number) if season_episodes else None
+        if episode is None and not snapshot.seasons:
+            # Bangumi 等来源没有季表，分集可能只有绝对集号或历史快照误标为 season=1。
+            matches = [item for item in snapshot.episodes if item.episode_number == episode_number]
+            if len(matches) == 1:
+                episode = matches[0]
+        if season is None and (season_episodes or episode is not None):
+            season = SeasonRecord(
+                season_number=season_number,
+                episode_count=len(season_episodes) if season_episodes else 1,
+            )
         if season is not None and scraper_tv_nfo.get("season_basic"):
             season_nfo = os.path.join(dir_path, "season.nfo")
             if force_nfo or not self._exists(season_nfo):
                 self._nfo_gen.gen_season_nfo_from_snapshot(season, season_number, dir_path)
 
-        episode = select_episode(
-            [item for item in snapshot.episodes if item.season_number == season_number],
-            episode_number,
-        )
         if episode is not None and (scraper_tv_nfo.get("episode_basic") or scraper_tv_nfo.get("episode_credits")):
             episode_nfo = os.path.join(dir_path, f"{file_name}.nfo")
             if force_nfo or not self._exists(episode_nfo):
@@ -1174,18 +1188,9 @@ class Scraper:
         """普通媒体接入 metadata snapshot：优先历史/NFO 锚点，其次按默认策略搜索."""
         if self._metadata_gateway is None:
             return None
-        provider = ""
-        external_id = ""
-        history = self._download_history_tmdb(file_path)
-        dl_tmdbid, dl_type, dl_provider, dl_external, _dl_profile = history
-        if dl_provider and dl_external:
-            provider, external_id = str(dl_provider), str(dl_external)
-        elif dl_tmdbid:
-            raw = str(dl_tmdbid)
-            if raw.startswith("DB:"):
-                provider, external_id = "douban", raw[3:]
-            elif raw.isdigit():
-                provider, external_id = "tmdb", raw
+        self._apply_stored_anchor(file_path, media_info)
+        provider = str(getattr(media_info, "anchor_provider", "") or "")
+        external_id = str(getattr(media_info, "anchor_external_id", "") or "")
         media_type = getattr(media_info, "type", None) or ProviderMediaType.MOVIE
         policy = str((settings.get("media") or {}).get("metadata_default_policy") or "tmdb_primary")
         if self._metadata_gateway is not None and not provider:
@@ -1246,6 +1251,161 @@ class Scraper:
         except Exception as exc:  # noqa: BLE001 - 快照失败继续旧路径
             log.warn(f"[Scraper]普通媒体快照合成失败: {exc}")
             return None
+
+    @staticmethod
+    def _apply_anchor_fields(
+        media_info,
+        *,
+        provider=None,
+        external_id=None,
+        profile=None,
+        identity_id=None,
+        tmdb_id=None,
+        title=None,
+        year=None,
+        media_type=None,
+        override_anchor: bool = False,
+        override_type: bool = False,
+    ) -> None:
+        if media_info is None:
+            return
+        provider_text = str(provider or "").strip()
+        external_text = str(external_id or "").strip()
+        profile_text = str(profile or "").strip()
+        current_anchor = str(getattr(media_info, "anchor_provider", "") or "")
+        if provider_text and external_text and (override_anchor or not current_anchor):
+            media_info.anchor_provider = provider_text
+            media_info.anchor_external_id = external_text
+        if identity_id and not getattr(media_info, "identity_id", None):
+            media_info.identity_id = str(identity_id)
+        if profile_text and (
+            override_anchor
+            or not str(getattr(media_info, "content_profile", "") or "")
+            or str(getattr(media_info, "content_profile", "")) == "default"
+        ):
+            media_info.content_profile = profile_text
+        tmdb_text = str(tmdb_id or "").strip()
+        if tmdb_text.isdigit() and int(tmdb_text) > 0 and not getattr(media_info, "tmdb_id", None):
+            media_info.tmdb_id = str(tmdb_id)
+        if title and not getattr(media_info, "title", None):
+            media_info.title = str(title)
+        if year and not getattr(media_info, "year", None):
+            media_info.year = str(year)
+        resolved_type = ProviderMediaType.from_value(media_type)
+        current_type = ProviderMediaType.from_value(getattr(media_info, "type", None))
+        if resolved_type != ProviderMediaType.UNKNOWN and (override_type or current_type == ProviderMediaType.UNKNOWN):
+            media_info.type = resolved_type
+        if provider_text == "bangumi":
+            media_info.type = ProviderMediaType.ANIME
+            media_info.content_profile = "anime"
+
+    def _transfer_ledger_anchor(self, file_path: str):
+        """按入库文件路径读取转移台账上的锚点/身份."""
+        try:
+            repo = TransferRepository()
+            rows = repo.get_transfer_info_by_dest_path(file_path, os.path.basename(file_path)) or []
+            if not rows:
+                rows = repo.get_transfer_info_by_dest_path(os.path.dirname(file_path)) or []
+            for row in rows:
+                if getattr(row, "ANCHOR_PROVIDER", None) and getattr(row, "ANCHOR_EXTERNAL_ID", None):
+                    return row
+            for row in rows:
+                if getattr(row, "IDENTITY_ID", None) or getattr(row, "TMDBID", None):
+                    return row
+        except Exception as exc:  # noqa: BLE001 - 台账不可用不阻断刮削
+            log.debug(f"[Scraper]读取转移台账锚点失败 {file_path}: {exc}")
+        return None
+
+    def _apply_stored_anchor(self, file_path: str, media_info) -> None:
+        """把转移台账/下载历史中的锚点补到待刮削媒体对象."""
+        ledger = self._transfer_ledger_anchor(file_path)
+        if ledger is not None:
+            self._apply_anchor_fields(
+                media_info,
+                provider=getattr(ledger, "ANCHOR_PROVIDER", None),
+                external_id=getattr(ledger, "ANCHOR_EXTERNAL_ID", None),
+                profile=getattr(ledger, "CONTENT_PROFILE", None),
+                identity_id=getattr(ledger, "IDENTITY_ID", None),
+                tmdb_id=getattr(ledger, "TMDBID", None),
+                title=getattr(ledger, "TITLE", None),
+                year=getattr(ledger, "YEAR", None),
+                media_type=getattr(ledger, "MEDIA_TYPE", None),
+                override_anchor=True,
+                override_type=True,
+            )
+        identity_id = str(getattr(media_info, "identity_id", "") or "")
+        current_anchor = str(getattr(media_info, "anchor_provider", "") or "")
+        if identity_id and current_anchor in {"", "content_id"}:
+            self._apply_identity_refs(media_info)
+        if getattr(media_info, "anchor_provider", None) and getattr(media_info, "anchor_external_id", None):
+            return
+        tmdbid, dl_type, dl_provider, dl_external, dl_profile = self._download_history_tmdb(file_path)
+        provider = str(dl_provider or "").strip()
+        external = str(dl_external or "").strip()
+        if provider and external:
+            self._apply_anchor_fields(
+                media_info,
+                provider=provider,
+                external_id=external,
+                profile=dl_profile,
+                media_type=dl_type,
+                override_anchor=True,
+                override_type=True,
+            )
+            return
+        raw = str(tmdbid or "").strip()
+        if raw.startswith("DB:"):
+            provider, external = "douban", raw[3:]
+        elif raw.isdigit():
+            provider, external = "tmdb", raw
+        if provider and external:
+            self._apply_anchor_fields(
+                media_info,
+                provider=provider,
+                external_id=external,
+                profile=dl_profile,
+                media_type=dl_type,
+                override_anchor=True,
+                override_type=True,
+            )
+
+    def _apply_identity_refs(self, media_info) -> None:
+        """按 identity_id 读取已保存的真实 provider 引用（如 bangumi:486347）."""
+        identity_id = str(getattr(media_info, "identity_id", "") or "")
+        if not identity_id or self._metadata_gateway is None:
+            return
+        detail_getter = getattr(self._metadata_gateway, "identity_detail", None)
+        if not callable(detail_getter):
+            return
+        try:
+            detail = detail_getter(identity_id, allow_private=True) or {}
+        except Exception as exc:  # noqa: BLE001 - 身份查询失败继续原有识别
+            log.debug(f"[Scraper]读取 identity refs 失败 {identity_id}: {exc}")
+            return
+        if not isinstance(detail, dict):
+            return
+        for ref in detail.get("refs") or []:
+            if isinstance(ref, dict):
+                provider = str(ref.get("PROVIDER") or ref.get("provider") or "").strip()
+                external_id = str(ref.get("EXTERNAL_ID") or ref.get("external_id") or "").strip()
+                profile = str(ref.get("CONTENT_PROFILE") or ref.get("content_profile") or "").strip()
+            else:
+                provider = str(getattr(ref, "PROVIDER", None) or getattr(ref, "provider", None) or "").strip()
+                external_id = str(getattr(ref, "EXTERNAL_ID", None) or getattr(ref, "external_id", None) or "").strip()
+                profile = str(
+                    getattr(ref, "CONTENT_PROFILE", None) or getattr(ref, "content_profile", None) or ""
+                ).strip()
+            if not provider or not external_id or provider == "content_id":
+                continue
+            self._apply_anchor_fields(
+                media_info,
+                provider=provider,
+                external_id=external_id,
+                profile=profile or ("anime" if provider == "bangumi" else None),
+                identity_id=identity_id,
+                override_anchor=True,
+            )
+            return
 
     def _download_history_title(self, file_path: str) -> str:
         """从下载历史读取任务标题，供缺少元数据的 NFO 回退."""
