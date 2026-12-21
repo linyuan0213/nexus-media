@@ -1,5 +1,6 @@
-"""转移：聚合目录命中多条下载记录时，应按文件名消歧取正确 TMDB。"""
+"""转移：下载记录路径匹配、锚点季集补齐与记录消歧回归测试。"""
 
+import os
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -108,3 +109,65 @@ def test_apply_download_record_hint_keeps_anchor_without_tmdb():
     assert media.content_profile == "custom"
     assert media.poster_path == "http://poster"
     assert media.title == "Custom Title"
+
+
+def test_find_download_record_matches_ancestor_save_path(tmp_path):
+    download_root = tmp_path / "downloads" / "电影"
+    torrent_dir = download_root / "The.Odyssey.2026"
+    torrent_dir.mkdir(parents=True)
+    media_file = torrent_dir / "The.Odyssey.2026.mkv"
+    media_file.write_bytes(b"x")
+    record = SimpleNamespace(
+        TMDBID="1368337",
+        TYPE="movie",
+        ANCHOR_PROVIDER="tmdb",
+        ANCHOR_EXTERNAL_ID="1368337",
+        TITLE="奥德赛",
+        TORRENT="The.Odyssey.2026",
+    )
+    repo = MagicMock()
+    repo.get_download_history_by_path.side_effect = lambda path: (
+        record if os.path.normpath(path) == os.path.normpath(str(download_root)) else None
+    )
+    repo.count_download_history_by_path.side_effect = lambda path: (
+        1 if os.path.normpath(path) == os.path.normpath(str(download_root)) else 0
+    )
+    svc = FileTransferService.__new__(FileTransferService)
+    setattr(svc, "_history", SimpleNamespace(download_repo=repo))
+
+    assert svc._find_download_record(str(torrent_dir)) is record
+    assert svc._find_download_record(str(media_file)) is record
+
+
+def test_anchor_fast_path_parses_filename_season_episode(monkeypatch):
+    svc = FileTransferService.__new__(FileTransferService)
+    svc._metadata_gateway = None
+    resolver = MagicMock()
+    resolver.resolve.return_value = SimpleNamespace(series_key="series-key", title="")
+    monkeypatch.setattr(
+        "app.services.transfer.filetransfer_service.SeriesService",
+        MagicMock(return_value=resolver),
+    )
+    record = SimpleNamespace(
+        TYPE="anime",
+        CONTENT_PROFILE="anime",
+        TITLE="Kusuriya no Hitorigoto 2nd Season",
+        YEAR="2023",
+        ANCHOR_PROVIDER="bangumi",
+        ANCHOR_EXTERNAL_ID="486347",
+        IDENTITY_ID="identity-bgm",
+        TOTAL=24,
+    )
+    path = "/downloads/[字幕组&压制组] Kusuriya no Hitorigoto 2nd Season [25][Ma10p_1080p][x265_flac].mkv"
+
+    info = svc._media_info_from_anchor_record(record, path, 2, None)
+
+    assert info is not None
+    assert info.title == "Kusuriya no Hitorigoto 2nd Season"
+    assert info.year == "2023"
+    assert info.begin_season == 2
+    assert info.begin_episode == 25
+    assert info.end_episode == 25
+    assert info.anchor_provider == "bangumi"
+    assert info.anchor_external_id == "486347"
+    assert info.identity_id == "identity-bgm"

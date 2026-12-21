@@ -140,3 +140,41 @@ def test_submit_skips_when_source_has_present_destination():
 
     assert service.submit({"downloader_id": "4", "task_id": "task-old", "path": "/downloads/Demo"})
     queue.enqueue.assert_not_called()
+
+
+def test_transfer_queue_forwards_anchor_identity_to_pipeline_task(monkeypatch):
+    monkeypatch.setattr(module, "create_task_queue", lambda name: MemoryTaskQueue(name))
+    monkeypatch.setattr(module, "LifecycleRepository", lambda: MagicMock(get_current=MagicMock(return_value=None)))
+    pipeline = _FakePipeline()
+    service = TransferQueueService(pipeline, _FakeFactory(_FakeClient()), max_workers=1)
+    assert service.submit(
+        {
+            "downloader_id": "4",
+            "task_id": "task-anchor",
+            "path": "/downloads/Demo",
+            "name": "qb",
+            "operation": "copy",
+            "media_type": "anime",
+            "season": 2,
+            "fallback_episode": 25,
+            "identity_id": "identity-a",
+            "anchor_provider": "bangumi",
+            "anchor_external_id": "486347",
+            "content_profile": "anime",
+            "title": "药屋少女的呢喃 第二季",
+            "year": "2023",
+            "poster": "https://img/poster.jpg",
+        }
+    )
+    _wait_until(lambda: len(pipeline.tasks) == 1)
+    task = pipeline.tasks[0]
+    assert task.identity_id == "identity-a"
+    assert task.anchor_provider == "bangumi"
+    assert task.anchor_external_id == "486347"
+    assert task.content_profile == "anime"
+    assert task.title == "药屋少女的呢喃 第二季"
+    assert task.year == "2023"
+    assert task.poster == "https://img/poster.jpg"
+    assert task.season == 2
+    assert task.fallback_episode == 25
+    service.stop()

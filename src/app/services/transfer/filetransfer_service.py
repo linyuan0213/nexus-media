@@ -14,6 +14,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import Future, wait
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy.exc import IntegrityError
@@ -94,6 +95,17 @@ def _get_mirror_queue() -> MemoryMessageQueue:
 
 # 并发转移分组等待上限（秒）；超时按失败处理，避免同池嵌套导致永久挂起
 _PARALLEL_WAIT_TIMEOUT = 1800
+
+
+def _coerce_optional_int(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        return int(text) if text.isdigit() else None
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
 
 
 class FileTransferService:
@@ -512,6 +524,13 @@ class FileTransferService:
         dst_backend=None,
         fallback_episode=None,
         force_scrape: bool = False,
+        identity_id=None,
+        anchor_provider=None,
+        anchor_external_id=None,
+        content_profile=None,
+        title=None,
+        year=None,
+        poster=None,
     ) -> tuple[bool, str]:
         """识别并转移一个文件、多个文件或者目录."""
         if not in_path or not (src_backend.exists(in_path) if src_backend is not None else os.path.exists(in_path)):
@@ -566,12 +585,28 @@ class FileTransferService:
             # ---------- 阶段 3：查下载记录 + 批量识别 ----------
             dl_season = None
             dl_episode = None
-            download_record = None
+            hint_record = self._download_hint_record(
+                identity_id=identity_id,
+                anchor_provider=anchor_provider,
+                anchor_external_id=anchor_external_id,
+                content_profile=content_profile,
+                title=title,
+                year=year,
+                poster=poster,
+                media_type=media_type,
+                season=season,
+                episode=fallback_episode,
+            )
+            download_record = hint_record
             if not provider_data:
-                download_record = self._find_download_record(in_path)
+                found_record = self._find_download_record(in_path)
+                download_record = self._merge_download_records(found_record, hint_record)
                 provider_data, media_type, dl_season, dl_episode = self._lookup_download_record(
                     in_path, download_record
                 )
+            elif download_record is not None:
+                dl_season = getattr(download_record, "SEASON_NUMBER", None)
+                dl_episode = getattr(download_record, "EPISODE_NUMBER", None)
 
             anchor_medias: dict[str, object] = {}
             if download_record is not None:
@@ -1073,9 +1108,16 @@ class FileTransferService:
             log.debug(f"[Rmt]后端目录递归列举失败: {e}")
         return files
 
-    def _pick_record_by_filename(self, in_path, records):
+    def _pick_record_by_filename(self, in_path, records, candidate=None):
         """聚合目录命中多条下载记录时，按文件名与记录的 TORRENT/TITLE 相似度消歧，唯一最佳才采用。"""
         file_name = os.path.basename(in_path)
+        if candidate:
+            try:
+                relative = os.path.relpath(in_path, candidate)
+            except ValueError:
+                relative = ""
+            if relative and relative != "." and not relative.startswith(os.pardir + os.sep):
+                file_name = relative.split(os.sep, 1)[0]
         scored = []
         for rec in records or []:
             torrent = getattr(rec, "TORRENT", None) or getattr(rec, "torrent", "") or ""
@@ -1110,50 +1152,131 @@ class FileTransferService:
     def _find_download_record(self, in_path):
         """按路径/父目录定位唯一下载记录；聚合目录无法消歧时返回 None."""
         repo = self._history.download_repo
-        download_info = repo.get_download_history_by_path(in_path)
-        if download_info and os.path.isdir(in_path):
-            count = repo.count_download_history_by_path(in_path)
-            if count and count > 1:
-                records = repo.get_download_history_list_by_path(in_path) or []
+
+        def _resolve(candidate: str):
+            download_info = repo.get_download_history_by_path(candidate)
+            raw_count = (
+                repo.count_download_history_by_path(candidate) if hasattr(repo, "count_download_history_by_path") else 0
+            )
+            count = raw_count if isinstance(raw_count, int) else 0
+            if not download_info and count == 0:
+                return None
+            if count > 1:
+                records = repo.get_download_history_list_by_path(candidate) or []
                 identities = {self._download_record_identity(r) for r in records}
                 if records and len(identities) == 1:
-                    download_info = records[0]
-                else:
-                    download_info = self._pick_record_by_filename(in_path, records)
-                    if download_info is None:
-                        log.debug(f"[Rmt]{in_path} 命中 {count} 条下载记录，聚合目录且无法按文件名消歧，跳过")
-                        return None
-        if not download_info and os.path.isfile(in_path):
-            parent = os.path.dirname(in_path)
-            parent_count = repo.count_download_history_by_path(parent)
-            if parent_count and parent_count > 1:
-                records = repo.get_download_history_list_by_path(parent) or []
-                identities = {self._download_record_identity(r) for r in records}
-                if records and len(identities) == 1:
-                    download_info = records[0]
-                else:
-                    download_info = self._pick_record_by_filename(in_path, records)
-                    if download_info is None:
-                        log.debug(
-                            f"[Rmt]{in_path} 父目录 {parent} 命中 {parent_count} 条下载记录，无法按文件名消歧，跳过"
-                        )
-                        return None
-            else:
-                download_info = repo.get_download_history_by_path(parent)
-        return download_info
+                    return records[0]
+                picked = self._pick_record_by_filename(in_path, records, candidate=candidate)
+                if picked is None:
+                    log.debug(f"[Rmt]{in_path} 命中 {count} 条下载记录（{candidate}），无法按文件名消歧，跳过")
+                return picked
+            if download_info:
+                return download_info
+            records = repo.get_download_history_list_by_path(candidate) or []
+            return records[0] if len(records) == 1 else None
+
+        exact = _resolve(in_path)
+        if exact is not None:
+            return exact
+
+        # 下载历史的 SAVE_PATH 常是下载根目录/分类目录，而 in_path 是种子子目录或文件。
+        # 精确匹配失败后逐级向上匹配，覆盖同一 SAVE_PATH 下多条记录的情况。
+        cursor = os.path.dirname(os.path.normpath(in_path))
+        while cursor and cursor != os.path.dirname(cursor):
+            found = _resolve(cursor)
+            if found is not None:
+                return found
+            cursor = os.path.dirname(cursor)
+        return None
+
+    @staticmethod
+    def _download_hint_record(
+        *,
+        identity_id=None,
+        anchor_provider=None,
+        anchor_external_id=None,
+        content_profile=None,
+        title=None,
+        year=None,
+        poster=None,
+        media_type=None,
+        season=None,
+        episode=None,
+    ):
+        if not any(
+            (identity_id, anchor_provider, anchor_external_id, content_profile, title, year, poster, media_type)
+        ):
+            return None
+        provider = str(anchor_provider or "").strip()
+        external = str(anchor_external_id or "").strip()
+        profile = str(content_profile or "").strip()
+        record_type = str(media_type or ("anime" if profile == "anime" else "")).strip()
+        tmdb_id = external if provider.lower() == "tmdb" and external.isdigit() else ""
+        season_value = _coerce_optional_int(season)
+        episode_value = _coerce_optional_int(episode)
+        return SimpleNamespace(
+            TYPE=record_type,
+            TITLE=str(title or ""),
+            YEAR=str(year or ""),
+            POSTER=str(poster or ""),
+            TMDBID=tmdb_id,
+            ANCHOR_PROVIDER=provider,
+            ANCHOR_EXTERNAL_ID=external,
+            IDENTITY_ID=str(identity_id or ""),
+            CONTENT_PROFILE=profile,
+            SEASON_NUMBER=season_value,
+            EPISODE_NUMBER=episode_value,
+            EPISODE_END=episode_value,
+            SE="",
+            TOTAL=None,
+            TORRENT="",
+        )
+
+    @staticmethod
+    def _merge_download_records(primary, fallback):
+        if primary is None:
+            return fallback
+        if fallback is None:
+            return primary
+        values = {}
+        for name in (
+            "TYPE",
+            "TITLE",
+            "YEAR",
+            "POSTER",
+            "TMDBID",
+            "ANCHOR_PROVIDER",
+            "ANCHOR_EXTERNAL_ID",
+            "IDENTITY_ID",
+            "CONTENT_PROFILE",
+            "SEASON_NUMBER",
+            "EPISODE_NUMBER",
+            "EPISODE_END",
+            "SE",
+            "TOTAL",
+            "TORRENT",
+        ):
+            value = getattr(primary, name, None)
+            if value in (None, ""):
+                value = getattr(fallback, name, None)
+            values[name] = value
+        return SimpleNamespace(**values)
 
     def _lookup_download_record(self, in_path, download_info=None):
         if download_info is None:
             download_info = self._find_download_record(in_path)
         if download_info:
             parsed_type = ProviderMediaType.from_value(download_info.TYPE)
-            dl_season, dl_episode = None, None
+            dl_season = _coerce_optional_int(getattr(download_info, "SEASON_NUMBER", None))
+            dl_episode = _coerce_optional_int(getattr(download_info, "EPISODE_NUMBER", None))
             se = getattr(download_info, "SE", "") or ""
-            if se:
+            if se and (dl_season is None or dl_episode is None):
                 se_parsed = RegexParser().parse(str(se))
                 if se_parsed:
-                    dl_season = se_parsed.season
-                    dl_episode = se_parsed.episode
+                    if dl_season is None:
+                        dl_season = se_parsed.season
+                    if dl_episode is None:
+                        dl_episode = se_parsed.episode
             if str(download_info.TMDBID or ""):
                 log.info(f"[Rmt]{in_path} 找到下载记录，TMDBID：{download_info.TMDBID}")
                 tmdb_info = (
@@ -1230,11 +1353,30 @@ class FileTransferService:
             if resolution.title:
                 info.title = resolution.title
                 info.cn_name = resolution.title
+        parsed_season = None
+        parsed_episode = None
+        parsed_end_episode = None
+        if season is None or episode is None:
+            try:
+                parsed = meta_info_fn(os.path.basename(path))
+            except Exception as exc:  # noqa: BLE001 - 文件名季集解析失败仍保留锚点信息
+                log.debug(f"[Rmt]锚点记录解析文件名季集失败: {exc}")
+            else:
+                parsed_season = parsed.begin_season
+                parsed_episode = parsed.begin_episode
+                parsed_end_episode = parsed.end_episode
+        if season is None:
+            season = parsed_season
+        if episode is None:
+            episode = parsed_episode
         if season:
             info.begin_season = int(season)
             if episode:
                 info.begin_episode = int(episode)
-                info.end_episode = int(episode)
+                end_episode = (
+                    int(parsed_end_episode) if parsed_end_episode and parsed_episode == episode else int(episode)
+                )
+                info.end_episode = end_episode
         return info
 
     @staticmethod
@@ -1297,6 +1439,11 @@ class FileTransferService:
             media.poster_path = record.POSTER
         if not getattr(media, "title", None) and getattr(record, "TITLE", None):
             media.title = record.TITLE
+        raw_tmdb = str(getattr(record, "TMDBID", "") or "")
+        if raw_tmdb.isdigit() and not str(getattr(media, "tmdb_id", "") or "").strip():
+            media.tmdb_id = raw_tmdb
+        if not getattr(media, "year", None) and getattr(record, "YEAR", None):
+            media.year = str(record.YEAR)
 
     def _transfer_files(
         self,
@@ -2257,8 +2404,8 @@ class FileTransferService:
             self._history.insert_transfer_unknown(reg_path, target_dir, operation)
         if msg not in alert_messages and insert:
             alert_messages = alert_messages + [msg]
-        # 已存在待处理记录只保留一次失败计数/提醒，避免重试刷屏。
-        return (0 if has_pending else 1), (1 if insert else 0), alert_messages, 0, None, None, None
+        # 已存在待处理记录时不重复入库/告警，但本次失败仍必须计入批处理失败数。
+        return 1, (1 if insert else 0), alert_messages, 0, None, None, None
 
     def _transfer_post_process(self, result, in_from, in_path, operation, root_path) -> tuple[bool, str]:
         total_count = result["total_count"]

@@ -2,6 +2,7 @@
 
 import re
 import uuid
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, mock_open, patch
 
@@ -1040,6 +1041,15 @@ class TestFileTransferService:
         assert result[0] == 1
         assert result[1] == 1
         mock_service._history.insert_transfer_unknown.assert_called_once()
+
+    def test_record_fail_pending_record_still_counts_as_failure(self, mock_service):
+        mock_service._history.transfer_unknown_repo.get_all.return_value = [
+            SimpleNamespace(path="/file.mkv", state="N")
+        ]
+        result = mock_service._record_fail("/file.mkv", "/file.mkv", "/dst", "copy", False, [], "识别失败")
+        assert result[0] == 1
+        assert result[1] == 0
+        mock_service._history.insert_transfer_unknown.assert_not_called()
 
 
 class TestTransferPathResolverMultiBackend:
