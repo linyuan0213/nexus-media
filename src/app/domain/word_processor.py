@@ -130,8 +130,8 @@ def _episode_offset(title: str, front: str, back: str, offset: str) -> tuple[str
         offset_order_flag = False
         for episode_num_str in episode_nums_str:
             episode_num_int = int(cn2an.cn2an(episode_num_str, "smart"))
-            offset_caculate = offset.replace("EP", str(episode_num_int))
-            episode_num_offset_int = int(ast.literal_eval(offset_caculate))
+            offset_expression = offset.replace("EP", str(episode_num_int))
+            episode_num_offset_int = _evaluate_offset_expression(offset_expression)
             if episode_num_int > episode_num_offset_int:
                 offset_order_flag = True
             elif episode_num_int < episode_num_offset_int:
@@ -157,3 +157,33 @@ def _episode_offset(title: str, front: str, back: str, offset: str) -> tuple[str
     except Exception as err:
         ExceptionUtils.exception_traceback(err)
         return title, str(err), False
+
+
+def _evaluate_offset_expression(expression: str) -> int:
+    """安全计算偏移表达式，例如 EP+1 → 8+1."""
+
+    def _eval(node: ast.AST) -> int | float:
+        if isinstance(node, ast.Constant) and isinstance(node.value, int | float) and not isinstance(node.value, bool):
+            return node.value
+        if isinstance(node, ast.UnaryOp):
+            operand = _eval(node.operand)
+            if isinstance(node.op, ast.UAdd):
+                return operand
+            if isinstance(node.op, ast.USub):
+                return -operand
+        if isinstance(node, ast.BinOp):
+            left = _eval(node.left)
+            right = _eval(node.right)
+            if isinstance(node.op, ast.Add):
+                return left + right
+            if isinstance(node.op, ast.Sub):
+                return left - right
+            if isinstance(node.op, ast.Mult):
+                return left * right
+            if isinstance(node.op, ast.Div):
+                return left / right
+            if isinstance(node.op, ast.FloorDiv):
+                return left // right
+        raise ValueError("不支持的偏移表达式")
+
+    return int(_eval(ast.parse(expression, mode="eval").body))

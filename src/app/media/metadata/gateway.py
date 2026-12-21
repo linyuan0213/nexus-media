@@ -365,10 +365,11 @@ class MetadataGateway:
         )
         lock = self._lock_for(key)
         with lock:
-            cached = self._title_cache.get(key)
-            if cached is not None and cached[0] > time.monotonic():
-                self._metrics["title_hit"] += 1
-                return copy.deepcopy(cached[1])
+            if cache:
+                cached = self._title_cache.get(key)
+                if cached is not None and cached[0] > time.monotonic():
+                    self._metrics["title_hit"] += 1
+                    return copy.deepcopy(cached[1])
             try:
                 info = self._media.get_media_info(
                     title=safe_title,
@@ -384,10 +385,11 @@ class MetadataGateway:
                 self._metrics["title_error"] += 1
                 raise
             if info is not None:
-                self._title_cache[key] = (
-                    time.monotonic() + (ttl or self._default_ttl),
-                    copy.deepcopy(info),
-                )
+                if cache:
+                    self._title_cache[key] = (
+                        time.monotonic() + (ttl or self._default_ttl),
+                        copy.deepcopy(info),
+                    )
                 self._metrics["title_call"] += 1
             return info
 

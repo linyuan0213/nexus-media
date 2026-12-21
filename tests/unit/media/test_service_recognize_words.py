@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.domain.word_processor import set_words_info
+from app.domain.word_processor import process_title, set_words_info
 from app.media.parser.regex import RegexParser
 from app.media.service import MediaService
 
@@ -77,6 +77,27 @@ def test_replace_word_applied(no_words):
     parsed = RegexParser().parse(rev)
     assert parsed is not None
     assert parsed.title_en == "The Boys"
+
+
+@pytest.mark.parametrize(
+    ("offset", "expected"),
+    [("EP+1", "The.Boys.S04E09.1080p.mkv"), ("EP-1", "The.Boys.S04E07.1080p.mkv")],
+)
+def test_offset_word_evaluates_ep_expression(no_words, offset, expected):
+    word = _word(
+        TYPE=4,
+        REPLACED="",
+        REPLACE="",
+        FRONT="S04E",
+        BACK="1080p",
+        OFFSET=offset,
+    )
+
+    title, messages, used = process_title([word], "The.Boys.S04E08.1080p.mkv")
+
+    assert title == expected
+    assert messages == []
+    assert used["offset"]
 
 
 def test_fill_episode_from_parent_fills_when_missing():
