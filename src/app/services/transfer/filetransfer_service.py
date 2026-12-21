@@ -201,6 +201,27 @@ class FileTransferService:
         )
         return self._metadata_gateway.lookup(provider, external_id, **kwargs)
 
+    @staticmethod
+    def _policy_key_for_media(metadata_client, media_info) -> str:
+        """解析媒体应使用的策略键；优先由元数据服务按锚点/画像统一解析."""
+        resolver = getattr(metadata_client, "policy_for_media", None)
+        if callable(resolver):
+            try:
+                resolved = resolver(media_info, policy=None)
+                raw_key = getattr(resolved, "key", None)
+                if isinstance(raw_key, str) and raw_key.strip():
+                    return raw_key.strip()
+            except Exception as exc:  # noqa: BLE001 - 回退配置解析，避免阻断识别
+                log.debug(f"[Rmt]解析媒体元数据策略失败: {exc}")
+        media_cfg = settings.get("media") or {}
+        profile = str(getattr(media_info, "content_profile", "") or "default").strip().lower() or "default"
+        profile_policies = media_cfg.get("metadata_policy_by_profile")
+        if isinstance(profile_policies, dict):
+            mapped = str(profile_policies.get(profile) or "").strip()
+            if mapped:
+                return mapped
+        return str(media_cfg.get("metadata_default_policy") or "tmdb_primary")
+
     # ---------- 路径相关委托方法（公共 API 兼容） ----------
 
     def _apply_subscription_hint(self, media) -> None:
@@ -616,7 +637,6 @@ class FileTransferService:
                         anchor_medias[_path] = anchor_info
 
             # 先用插件 ParserProfile 短路识别，避免已识别文件再走一次 TMDB。
-            policy = str((settings.get("media") or {}).get("metadata_default_policy") or "tmdb_primary")
             parser_chain = ParserChain()
             profile_medias = {}
             unprofiled_files = []
@@ -632,10 +652,13 @@ class FileTransferService:
                 if parsed_profile is None or not getattr(parsed_profile, "content_profile", None):
                     # 普通媒体：非 TMDB 主源先按策略识别，命中则完全跳过 TMDB。
                     metadata_client = self._metadata
-                    if metadata_client is not None and not policy.startswith("tmdb_"):
+                    if metadata_client is not None:
                         try:
                             candidate = meta_info_fn(os.path.basename(_path))
-                            if metadata_client.identify_anchor(candidate, policy=policy):
+                            policy_key = self._policy_key_for_media(metadata_client, candidate)
+                            if not policy_key.startswith("tmdb_") and metadata_client.identify_anchor(
+                                candidate, policy=None
+                            ):
                                 primary_medias[_path] = candidate
                                 continue
                         except Exception as exc:  # noqa: BLE001
@@ -686,10 +709,11 @@ class FileTransferService:
                 if metadata_client is not None:
                     started = time.perf_counter()
                     try:
-                        metadata_client.identify_anchor(_info, policy=policy)
+                        explicit_policy = str(getattr(_info, "metadata_policy", "") or "").strip() or None
+                        metadata_client.identify_anchor(_info, policy=explicit_policy)
                         _snapshot = metadata_client.compose_for_media(
                             _info,
-                            policy=policy,
+                            policy=explicit_policy,
                             with_episodes=True,
                             persist=True,
                             max_age_seconds=1800,

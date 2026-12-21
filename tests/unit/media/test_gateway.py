@@ -11,6 +11,18 @@ from app.domain.media_types import ProviderMediaType
 from app.media.metadata.gateway import MetadataContext, MetadataGateway
 
 
+def test_policy_for_media_delegates_profile_context():
+    service = MagicMock()
+    service.get_policy.return_value = SimpleNamespace(key="bangumi_primary")
+    gateway = MetadataGateway(service)
+    media = SimpleNamespace(content_profile="anime", anchor_provider=None)
+
+    resolved = gateway.policy_for_media(media)
+
+    assert resolved.key == "bangumi_primary"
+    service.get_policy.assert_called_once_with(None, anchor_provider="", content_profile="anime")
+
+
 def test_resolve_by_title_reuses_cache_for_same_context():
     service = MagicMock()
     media_service = MagicMock()

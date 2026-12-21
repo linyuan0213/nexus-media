@@ -1034,6 +1034,26 @@ class MetadataGateway:
     ) -> bool:
         return bool(self._service.identify_anchor(media_info, policy=policy))
 
+    def policy_for_media(
+        self,
+        media_info: Any,
+        *,
+        policy: str | None = None,
+        content_profile: str | None = None,
+        anchor_provider: str | None = None,
+    ) -> Any:
+        profile = content_profile
+        if profile is None:
+            profile = getattr(media_info, "content_profile", "default") or "default"
+        anchor = anchor_provider
+        if anchor is None:
+            anchor = getattr(media_info, "anchor_provider", "") or ""
+        return self._service.get_policy(
+            policy,
+            anchor_provider=anchor,
+            content_profile=profile,
+        )
+
     def compose_for_media(
         self,
         media_info: Any,

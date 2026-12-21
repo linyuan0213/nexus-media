@@ -20,7 +20,7 @@ from app.core.settings import settings
 from app.db.repositories.media_identity_repository import MediaIdentityRepository
 from app.db.repositories.person_identity_repository import PersonIdentityRepository
 from app.domain.media_ref import MediaSubject
-from app.domain.media_types import ProviderMediaType
+from app.domain.media_types import CORE_CONTENT_PROFILES, ProviderMediaType
 from app.infrastructure.cache_system.metadata_cache import MetadataCache
 from app.media.display_image_policy import transform_display_image
 from app.media.metadata import (
@@ -33,6 +33,7 @@ from app.media.metadata import (
     ProviderCapability,
     ProviderRef,
     SearchQuery,
+    compute_snapshot_hash,
     resolve_policy,
 )
 from app.media.metadata.aliases import select_aliases
@@ -232,6 +233,19 @@ class MetadataService:
     def system_default_policy(self) -> str:
         """优先使用显式注入值，否则读取当前系统配置。"""
         return self._system_default_policy or settings.media.metadata_default_policy or "tmdb_primary"
+
+    @staticmethod
+    def _profile_policies() -> dict[str, str]:
+        raw = getattr(settings.media, "metadata_policy_by_profile", None)
+        if not isinstance(raw, dict):
+            return {}
+        result: dict[str, str] = {}
+        for profile, policy in raw.items():
+            profile_text = str(profile or "").strip()
+            policy_text = str(policy or "").strip()
+            if profile_text and policy_text:
+                result[profile_text] = policy_text
+        return result
 
     def preview(
         self,
@@ -560,13 +574,20 @@ class MetadataService:
 
         返回 True 表示找到了新的主源并写入 media_info.anchor_*。
         """
-        profile = str(getattr(media_info, "content_profile", "") or "default")
-        if profile != "default":
+        self._ensure_builtin()
+        profile = str(getattr(media_info, "content_profile", "") or "default").strip().lower() or "default"
+        if profile not in CORE_CONTENT_PROFILES:
             return False
         # 手动转移/订阅已显式给出锚点时，不允许再按系统默认策略改写成 TMDB。
         if getattr(media_info, "anchor_provider", None) and getattr(media_info, "anchor_external_id", None):
             return False
-        policy_key = str(policy or settings.media.metadata_default_policy or "tmdb_primary")
+        explicit_policy = str(policy or getattr(media_info, "metadata_policy", "") or "").strip() or None
+        try:
+            effective_policy = self.get_policy(explicit_policy, content_profile=profile)
+        except ValueError as exc:
+            log.warn(f"[Metadata]无效元数据策略 {explicit_policy}: {exc}")
+            return False
+        policy_key = effective_policy.key
         candidates = sorted(
             self._registry.list_providers(
                 capability=ProviderCapability.SEARCH,
@@ -576,7 +597,7 @@ class MetadataService:
         )
         if not candidates:
             return False
-        primary = policy_key.split("_", 1)[0]
+        primary = effective_policy.primary
         if not any(item.descriptor.provider_key == primary for item in candidates):
             primary = candidates[0].descriptor.provider_key
         anchor_provider = str(getattr(media_info, "anchor_provider", "") or "")
@@ -594,8 +615,15 @@ class MetadataService:
         ).strip()
         if not title:
             return False
-        target_type = media_type or getattr(media_info, "type", None) or ProviderMediaType.MOVIE
-        cache_key = (policy_key, title.casefold(), str(getattr(media_info, "year", "") or ""), target_type.value)
+        fallback_type = ProviderMediaType.ANIME if profile == "anime" else ProviderMediaType.MOVIE
+        target_type = media_type or getattr(media_info, "type", None) or fallback_type
+        cache_key = (
+            policy_key,
+            profile,
+            title.casefold(),
+            str(getattr(media_info, "year", "") or ""),
+            target_type.value,
+        )
         cached = self._anchor_cache.get(cache_key)
         if cached and time.monotonic() - cached[0] < 300:
             _, cached_provider, cached_external = cached
@@ -773,6 +801,8 @@ class MetadataService:
             return None
 
         anchor = anchor_provider or refs[0].provider
+        profile = content_profile or media_profile or ("anime" if media_type == ProviderMediaType.ANIME else "default")
+        profile_policies = self._profile_policies()
         effective_policy = policy
         # 系统默认 tmdb_primary 不应覆盖明确的非 TMDB 锚点策略；
         # 否则豆瓣/Bangumi 转移后 NFO 主身份会变成 TMDB。
@@ -797,17 +827,20 @@ class MetadataService:
                 resolved = resolve_policy(
                     effective_policy or f"provider_only:{media_profile}",
                     anchor_provider=anchor,
+                    content_profile=profile,
+                    profile_policies=profile_policies,
                     system_default=self.system_default_policy,
                 )
             else:
                 resolved = resolve_policy(
                     effective_policy,
                     anchor_provider=anchor,
+                    content_profile=profile,
+                    profile_policies=profile_policies,
                     system_default=self.system_default_policy,
                 )
         except ValueError:
-            resolved = self.get_policy(None, anchor_provider=anchor)
-        profile = content_profile or media_profile or ("anime" if media_type == ProviderMediaType.ANIME else "default")
+            resolved = self.get_policy(None, anchor_provider=anchor, content_profile=profile)
         identity = self._resolve_identity(media_info, refs, media_type, profile, persist=persist)
         identity_id = identity.IDENTITY_ID if identity is not None else "preview"
 
@@ -884,6 +917,8 @@ class MetadataService:
                     self._identity_repo.replace_aliases(identity.IDENTITY_ID, alias_values)
                 except Exception as exc:  # noqa: BLE001 - 别名持久化失败不影响刮削
                     log.debug(f"[Metadata]别名落库失败 {identity.IDENTITY_ID}: {exc}")
+        if identity is not None and metadata is not None:
+            self._merge_identity_refs(metadata, identity_id)
         if persist and identity is not None and metadata is not None and user_id is None:
             try:
                 self._persist_snapshot(identity, metadata, resolved.key, refs, scope=snapshot_scope)
@@ -914,6 +949,40 @@ class MetadataService:
             if provider is not None and ProviderCapability.IMAGES in provider.descriptor.capabilities:
                 return True
         return False
+
+    def _merge_identity_refs(self, metadata: MediaMetadata, identity_id: str) -> None:
+        """把 identity 已关联的 provider refs 补充进快照，不触发额外元数据抓取."""
+        if not identity_id or identity_id == "preview":
+            return
+        existing = {(str(ref.provider or "").strip(), str(ref.external_id or "").strip()) for ref in metadata.refs}
+        try:
+            rows = self._identity_repo.list_refs(identity_id) or []
+        except Exception as exc:  # noqa: BLE001 - 关联 refs 读取失败不影响主快照
+            log.debug(f"[Metadata]读取 identity refs 失败 {identity_id}: {exc}")
+            return
+        changed = False
+        for row in rows:
+            provider = str(getattr(row, "PROVIDER", None) or getattr(row, "provider", None) or "").strip()
+            external_id = str(getattr(row, "EXTERNAL_ID", None) or getattr(row, "external_id", None) or "").strip()
+            key = (provider, external_id)
+            if not provider or not external_id or key in existing:
+                continue
+            raw_type = getattr(row, "MEDIA_TYPE", None) or getattr(row, "media_type", None)
+            parsed_type = ProviderMediaType.from_value(raw_type)
+            media_type = parsed_type if parsed_type != ProviderMediaType.UNKNOWN else metadata.media_type
+            scope = str(getattr(row, "SCOPE", None) or getattr(row, "scope", None) or "default")
+            metadata.refs.append(
+                ProviderRef(
+                    provider=provider,
+                    external_id=external_id,
+                    media_type=media_type,
+                    scope=scope,
+                )
+            )
+            existing.add(key)
+            changed = True
+        if changed:
+            metadata.snapshot_hash = compute_snapshot_hash(metadata)
 
     def _resolve_identity(
         self,
@@ -1052,7 +1121,7 @@ class MetadataService:
             scope=scope,
             snapshot_hash=metadata.snapshot_hash,
             payload=metadata.model_dump(mode="json"),
-            providers=sorted({ref.provider for ref in refs}),
+            providers=sorted({ref.provider for ref in (*refs, *metadata.refs)}),
         )
 
     def _link_person_credits(self, metadata: MediaMetadata) -> None:
@@ -2024,18 +2093,29 @@ class MetadataService:
         policy: str | None,
         *,
         anchor_provider: str | None = None,
+        content_profile: str | None = None,
     ) -> MetadataPolicy:
-        return resolve_policy(
-            policy,
-            anchor_provider=anchor_provider,
-            system_default=self.system_default_policy,
-        )
+        try:
+            return resolve_policy(
+                policy,
+                anchor_provider=anchor_provider,
+                content_profile=content_profile,
+                profile_policies=self._profile_policies(),
+                system_default=self.system_default_policy,
+            )
+        except ValueError as exc:
+            if policy or (anchor_provider and anchor_provider not in {"content_id", "local", "preview"}):
+                raise
+            profile = str(content_profile or "").strip() or "default"
+            log.warn(f"[Metadata]画像 {profile} 的元数据策略无效，回退全局默认: {exc}")
+            return resolve_policy(None, system_default=self.system_default_policy)
 
     def resolve_subscription_policy(self, subscription: Any) -> MetadataPolicy:
-        """订阅读路径策略解析：显式设置 > 锚点来源默认 > 系统默认."""
+        """订阅读路径策略解析：显式设置 > 锚点来源默认 > 画像策略 > 系统默认."""
         policy = getattr(subscription, "metadata_policy", None) or getattr(subscription, "METADATA_POLICY", None)
         anchor = getattr(subscription, "anchor_provider", None) or getattr(subscription, "ANCHOR_PROVIDER", None)
-        return self.get_policy(policy, anchor_provider=anchor)
+        profile = getattr(subscription, "content_profile", None) or getattr(subscription, "CONTENT_PROFILE", None)
+        return self.get_policy(policy, anchor_provider=anchor, content_profile=profile)
 
     def _ensure_builtin(self) -> None:
         if self._builtin_ready:

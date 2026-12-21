@@ -1192,10 +1192,10 @@ class Scraper:
         provider = str(getattr(media_info, "anchor_provider", "") or "")
         external_id = str(getattr(media_info, "anchor_external_id", "") or "")
         media_type = getattr(media_info, "type", None) or ProviderMediaType.MOVIE
-        policy = str((settings.get("media") or {}).get("metadata_default_policy") or "tmdb_primary")
+        explicit_policy = str(getattr(media_info, "metadata_policy", "") or "").strip() or None
         if self._metadata_gateway is not None and not provider:
             # 下载历史/订阅已经给出明确锚点时，不能被标题识别覆盖。
-            self._identify_anchor(media_info, policy=policy)
+            self._identify_anchor(media_info, policy=explicit_policy)
         anchor_provider = str(getattr(media_info, "anchor_provider", "") or "")
         anchor_external = str(getattr(media_info, "anchor_external_id", "") or "")
         if anchor_provider and anchor_external:
@@ -1207,9 +1207,7 @@ class Scraper:
             elif getattr(media_info, "douban_id", None):
                 provider, external_id = "douban", str(media_info.douban_id)
         if not provider:
-            primary = policy.split("_", 1)[0]
-            if primary not in {"tmdb", "douban", "bangumi"}:
-                primary = "tmdb"
+            primary = self._policy_primary_for_media(media_info, policy=explicit_policy)
             title = str(getattr(media_info, "title", "") or "")
             if title:
                 try:
@@ -1234,6 +1232,12 @@ class Scraper:
                     parsed_type = ProviderMediaType.from_value(str(hit.get("media_type") or ""))
                     if parsed_type != ProviderMediaType.UNKNOWN:
                         media_type = parsed_type
+                        media_info.type = parsed_type
+                    media_info.anchor_provider = provider
+                    media_info.anchor_external_id = external_id
+                    if provider == "bangumi":
+                        media_info.type = ProviderMediaType.ANIME
+                        media_info.content_profile = "anime"
         if not provider or not external_id:
             return None
         if provider == "bangumi":
@@ -1242,7 +1246,7 @@ class Scraper:
         try:
             return self._compose(
                 media_info,
-                policy=policy,
+                policy=explicit_policy,
                 anchor_provider=provider,
                 content_profile="anime" if provider == "bangumi" else None,
                 with_episodes=True,
@@ -1251,6 +1255,30 @@ class Scraper:
         except Exception as exc:  # noqa: BLE001 - 快照失败继续旧路径
             log.warn(f"[Scraper]普通媒体快照合成失败: {exc}")
             return None
+
+    def _policy_primary_for_media(self, media_info, *, policy: str | None = None) -> str:
+        """按锚点/画像/全局策略选取普通媒体搜索主源."""
+        resolver = getattr(self._metadata_gateway, "policy_for_media", None)
+        if callable(resolver):
+            try:
+                resolved = resolver(media_info, policy=policy)
+                primary = str(getattr(resolved, "primary", "") or "").strip()
+                if primary in {"tmdb", "douban", "bangumi"}:
+                    return primary
+            except Exception as exc:  # noqa: BLE001 - 回退配置解析，避免阻断刮削
+                log.debug(f"[Scraper]解析画像元数据策略失败: {exc}")
+        media_cfg = settings.get("media") or {}
+        profile = str(getattr(media_info, "content_profile", "") or "default").strip().lower() or "default"
+        profile_policies = media_cfg.get("metadata_policy_by_profile")
+        policy_key = ""
+        if policy:
+            policy_key = policy
+        elif isinstance(profile_policies, dict):
+            policy_key = str(profile_policies.get(profile) or "").strip()
+        if not policy_key:
+            policy_key = str(media_cfg.get("metadata_default_policy") or "tmdb_primary")
+        primary = policy_key.split("_", 1)[0]
+        return primary if primary in {"tmdb", "douban", "bangumi"} else "tmdb"
 
     @staticmethod
     def _apply_anchor_fields(
