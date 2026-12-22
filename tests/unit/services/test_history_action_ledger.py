@@ -7,6 +7,7 @@ import pytest
 
 from app.domain.entities.transfer import TransferHistoryEntity
 from app.services.transfer.history_action_service import HistoryActionService
+from app.services.transfer.history_manager import TransferHistoryManager
 from app.utils.transfer_ledger import decode_ledger_id, encode_ledger_id
 
 
@@ -78,6 +79,40 @@ class TestLedgerDeleteRecords:
         history.get_transfer_info_by_id.return_value = None
         result = service.delete_records([99])
         assert result == [{"id": 99, "status": "skipped", "message": "记录不存在"}]
+
+    def test_delete_records_with_real_manager_purges_with_timestamp(self, tmp_path):
+        record = _ledger_entity(tmp_path)
+        repo = MagicMock()
+        repo.get_transfer_info_by_id.return_value = record
+        manager = TransferHistoryManager(transfer_repo=repo)
+        service = HistoryActionService(manager, MagicMock(), MagicMock())
+
+        result = service.delete_records([record.id])
+
+        assert result[0]["status"] == "deleted"
+        repo.purge_ledger_by_id.assert_called_once()
+        raw_id, purged_at = repo.purge_ledger_by_id.call_args.args
+        assert raw_id == 42
+        assert isinstance(purged_at, str) and purged_at
+
+    def test_delete_legacy_record_with_real_manager_passes_timestamp(self):
+        record = MagicMock()
+        record.ID = 3
+        record.SOURCE_PATH = "/src"
+        record.SOURCE_FILENAME = "a.mkv"
+        record.DEST_PATH = "/lib"
+        record.DEST_FILENAME = "a.mkv"
+        repo = MagicMock()
+        repo.get_transfer_info_by_id.return_value = record
+        manager = TransferHistoryManager(transfer_repo=repo)
+        service = HistoryActionService(manager, MagicMock(), MagicMock())
+
+        result = service.delete_records([3])
+
+        assert result[0]["status"] == "deleted"
+        dest_path, dest_filename, purged_at = repo.purge_ledger_by_dest.call_args.args
+        assert (dest_path, dest_filename) == ("/lib", "a.mkv")
+        assert isinstance(purged_at, str) and purged_at
 
 
 class TestLedgerFileState:

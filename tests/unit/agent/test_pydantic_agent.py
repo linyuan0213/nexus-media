@@ -3,10 +3,12 @@
 验证：多步工具循环（模型先调工具→工具结果回灌→最终回答）、事件、checkpoint。
 """
 
+from datetime import timedelta
 from typing import cast
 
 import pytest
 from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
 from app.agent.agents.memory import ConversationStore, Summarizer
 from app.agent.pydantic_agent import PydanticChatAgent
@@ -222,7 +224,6 @@ class TestPydanticChatAgent:
     def test_checkpoint_roundtrip_rebuilds_messages(self, tmp_path, monkeypatch):
         """checkpoint 写入后可重建 pydantic-ai 消息（TypeAdapter 判别重建）"""
         agent = PydanticChatAgent(svc=_FakeSvc(), tool_executor=_FakeExecutor())
-        from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
         history = [
             ModelRequest(parts=[UserPromptPart(content="上一轮问题")]),
@@ -237,7 +238,6 @@ class TestPydanticChatAgent:
     def test_checkpoint_isolated_by_channel(self, tmp_path, monkeypatch):
         """checkpoint 按渠道隔离：同一 user/session 不同渠道互不影响，且清理可删除"""
         agent = PydanticChatAgent(svc=_FakeSvc(), tool_executor=_FakeExecutor())
-        from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
         history = [
             ModelRequest(parts=[UserPromptPart(content="渠道A问题")]),
@@ -248,6 +248,22 @@ class TestPydanticChatAgent:
         assert len(agent._load_checkpoint("s5", "u5", "Telegram")) == 2
         agent.clear_checkpoint("s5", "u5", "Telegram")
         assert agent._load_checkpoint("s5", "u5", "Telegram") == []
+
+    def test_checkpoint_roundtrip_serializes_duration(self, tmp_path, monkeypatch):
+        """新版 pydantic-ai 响应包含 timedelta duration，checkpoint 必须可序列化并恢复."""
+        agent = PydanticChatAgent(svc=_FakeSvc(), tool_executor=_FakeExecutor())
+        history = [
+            ModelRequest(parts=[UserPromptPart(content="上一轮问题")]),
+            ModelResponse(parts=[TextPart(content="上一轮回答")], duration=timedelta(seconds=2)),
+        ]
+
+        agent._checkpoint("s6", "u6", "web", history)
+        restored = agent._load_checkpoint("s6", "u6", "web")
+
+        assert len(restored) == 2
+        assert isinstance(restored[0], ModelRequest)
+        assert isinstance(restored[1], ModelResponse)
+        assert restored[1].duration == timedelta(seconds=2)
 
 
 class TestUsageLimits:

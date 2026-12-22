@@ -401,3 +401,23 @@ def test_bangumi_provider_search_maps_results():
     assert hits[0].title == "孤独摇滚！"
     assert hits[0].year == "2022"
     assert hits[0].ref.external_id == "328609"
+
+
+def test_bangumi_provider_episodes_prefer_sort_and_keep_requested_season():
+    from app.media.metadata.providers import BangumiProvider
+
+    class _FakeBangumiEpisodes(_FakeBangumi):
+        def episodes(self, bid):
+            return [
+                {"ep": 1, "sort": 25, "name": "第二季第一集", "airdate": "2024-01-01"},
+                {"ep": 7, "name_cn": "回退集号", "airdate": "2024-02-12"},
+            ]
+
+    provider = BangumiProvider(client=_FakeBangumiEpisodes({}))
+    episodes = provider.episodes(
+        ProviderRef(provider="bangumi", external_id="486347", media_type=ProviderMediaType.ANIME),
+        2,
+        None,
+    )
+
+    assert [(item.season_number, item.episode_number) for item in episodes] == [(2, 25), (2, 7)]

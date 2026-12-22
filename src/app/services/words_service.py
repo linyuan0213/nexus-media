@@ -48,6 +48,7 @@ class WordsService:
         self._refresh()
 
     def _refresh(self):
+        self._cache_time = 0
         self._load_words_with_cache()
 
     def _load_words_with_cache(self):

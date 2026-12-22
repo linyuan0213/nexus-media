@@ -262,8 +262,11 @@ class BangumiProvider:
             return []
         result: list[EpisodeRecord] = []
         for item in raw or []:
-            number = item.get("ep") or item.get("sort")
-            if number is None:
+            # 续季是独立 subject，ep 从 1 重新计数；sort 才是跨季绝对集号。
+            number = item.get("sort")
+            if number in (None, ""):
+                number = item.get("ep")
+            if number in (None, ""):
                 continue
             duration_seconds = item.get("duration_seconds")
             runtime = (

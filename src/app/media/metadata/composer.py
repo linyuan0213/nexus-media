@@ -128,7 +128,7 @@ class MetadataComposer:
             extra=extra,
             fetched_at=fetched_at,
         )
-        snapshot.snapshot_hash = _snapshot_hash(snapshot)
+        snapshot.snapshot_hash = compute_snapshot_hash(snapshot)
         return snapshot
 
 
@@ -420,7 +420,8 @@ def _titles_compatible(values) -> bool:
     return any(left in right or right in left for left in normalized for right in normalized)
 
 
-def _snapshot_hash(snapshot: MediaMetadata) -> str:
+def compute_snapshot_hash(snapshot: MediaMetadata) -> str:
+    """计算快照内容 hash；字段抓取时间不参与。"""
     payload = snapshot.model_dump(
         mode="json",
         exclude={"snapshot_hash", "fetched_at"},

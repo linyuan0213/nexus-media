@@ -77,6 +77,50 @@ class TransferHistoryManager:
     def get_transfer_info_by_id(self, logid):
         return self.transfer_repo.get_transfer_info_by_id(logid=logid)
 
+    def ledger_history_available(self) -> bool:
+        return self.transfer_repo.ledger_history_available()
+
+    def get_ledger_history(self, search, page, rownum, media_type=None):
+        return self.transfer_repo.get_ledger_history(search, page, rownum, media_type)
+
+    def get_ledger_info_by_id(self, ledger_id):
+        return self.transfer_repo.get_ledger_info_by_id(ledger_id)
+
+    def purge_ledger_by_id(self, ledger_id: int, at: str) -> bool:
+        return self.transfer_repo.purge_ledger_by_id(ledger_id, at)
+
+    def purge_all_ledger_history(self, at: str) -> int:
+        return self.transfer_repo.purge_all_ledger_history(at)
+
+    def purge_ledger_by_dest(self, dest_path: str, dest_filename: str, at: str) -> None:
+        return self.transfer_repo.purge_ledger_by_dest(dest_path, dest_filename, at)
+
+    def update_ledger_file_state_by_id(
+        self, ledger_id: int, target: str, state: str, at: str, *, user_deleted: bool = False
+    ) -> None:
+        return self.transfer_repo.update_ledger_file_state_by_id(
+            ledger_id,
+            target,
+            state,
+            at,
+            user_deleted=user_deleted,
+        )
+
+    def update_ledger_checked_at(self, ledger_id: int, at: str) -> None:
+        return self.transfer_repo.update_ledger_checked_at(ledger_id, at)
+
+    def update_ledger_file_state(
+        self, dest_path: str, dest_filename: str, target: str, state: str, at: str, *, user_deleted: bool = False
+    ) -> None:
+        return self.transfer_repo.update_ledger_file_state(
+            dest_path,
+            dest_filename,
+            target,
+            state,
+            at,
+            user_deleted=user_deleted,
+        )
+
     def get_transfer_history(self, search, page, rownum, media_type=None):
         return self.transfer_repo.get_transfer_history(search=search, page=page, rownum=rownum, media_type=media_type)
 

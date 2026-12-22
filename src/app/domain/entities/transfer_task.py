@@ -66,6 +66,27 @@ class TransferTask:
     fallback_episode: int | None = None
     """集号兜底（订阅/下载历史已知集号）：文件名解析不出集号时用于补齐 begin_episode"""
 
+    identity_id: str | None = None
+    """预知的媒体身份 ID"""
+
+    anchor_provider: str | None = None
+    """预知的外部元数据来源"""
+
+    anchor_external_id: str | None = None
+    """预知的外部元数据 ID"""
+
+    content_profile: str | None = None
+    """预知的内容画像"""
+
+    title: str | None = None
+    """下载历史中的标题"""
+
+    year: str | None = None
+    """下载历史中的年份"""
+
+    poster: str | None = None
+    """下载历史中的海报"""
+
     post_process: Callable[["TransferTask", bool, str], None] | None = None
     """后处理回调：func(task, success, message) -> None"""
 

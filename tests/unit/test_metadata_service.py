@@ -1,10 +1,12 @@
 """MetadataService 单元测试（fake provider，无网络）."""
 
+from types import SimpleNamespace
 from typing import Any, Literal
 
 import pytest
 
 from app.core.exceptions import ValidationError
+from app.core.settings import settings
 from app.domain.media_types import MediaKind, ProviderMediaType, media_kind_of
 from app.media.metadata import (
     ProviderCapability,
@@ -594,11 +596,118 @@ def test_system_default_policy_uses_explicit_override():
 
 
 def test_system_default_policy_reads_current_settings(monkeypatch):
-    from app.core.settings import settings
-
     monkeypatch.setattr(settings.media, "metadata_default_policy", "bangumi_primary")
     svc = MetadataService(register_builtins=False)
     assert svc.system_default_policy == "bangumi_primary"
+
+
+def test_get_policy_uses_profile_mapping_with_expected_priority(monkeypatch):
+    monkeypatch.setattr(
+        settings.media,
+        "metadata_policy_by_profile",
+        {"anime": "bangumi_primary"},
+    )
+    svc = MetadataService(register_builtins=False)
+
+    assert svc.get_policy(None, content_profile="anime").key == "bangumi_primary"
+    assert svc.get_policy("tmdb_primary", content_profile="anime").key == "tmdb_primary"
+    assert svc.get_policy(None, anchor_provider="douban", content_profile="anime").key == "douban_primary"
+    assert svc.get_policy(None, content_profile="default").key == "tmdb_primary"
+
+
+def test_get_policy_invalid_profile_mapping_falls_back_to_global_default(monkeypatch):
+    monkeypatch.setattr(settings.media, "metadata_policy_by_profile", {"anime": "not-a-policy"})
+    svc = MetadataService(register_builtins=False)
+
+    assert svc.get_policy(None, content_profile="anime").key == "tmdb_primary"
+
+
+def test_identify_anchor_anime_uses_profile_policy_without_explicit_policy(monkeypatch):
+    monkeypatch.setattr(settings.media, "metadata_policy_by_profile", {"anime": "bangumi_primary"})
+    svc = MetadataService(register_builtins=True)
+    svc._ensure_builtin()
+    calls = []
+
+    def fake_search(**kwargs):
+        calls.append(kwargs["provider"])
+        if kwargs["provider"] == "bangumi":
+            return [{"title": "测试动画", "year": "2024", "ref": {"provider": "bangumi", "external_id": "456"}}]
+        return []
+
+    monkeypatch.setattr(svc, "search", fake_search)
+    media = SimpleNamespace(title="测试动画", year="2024", type=ProviderMediaType.ANIME, content_profile="anime")
+    assert svc.identify_anchor(media) is True
+    assert media.anchor_provider == "bangumi"
+    assert media.anchor_external_id == "456"
+    assert calls == ["bangumi"]
+
+
+def test_identify_anchor_explicit_policy_overrides_profile_policy(monkeypatch):
+    monkeypatch.setattr(settings.media, "metadata_policy_by_profile", {"anime": "bangumi_primary"})
+    svc = MetadataService(register_builtins=True)
+    svc._ensure_builtin()
+    calls = []
+
+    def fake_search(**kwargs):
+        calls.append(kwargs["provider"])
+        if kwargs["provider"] == "douban":
+            return [{"title": "测试动画", "year": "2024", "ref": {"provider": "douban", "external_id": "123"}}]
+        return []
+
+    monkeypatch.setattr(svc, "search", fake_search)
+    media = SimpleNamespace(title="测试动画", year="2024", type=ProviderMediaType.ANIME, content_profile="anime")
+    assert svc.identify_anchor(media, policy="douban_primary") is True
+    assert media.anchor_provider == "douban"
+    assert calls == ["douban"]
+
+
+def test_identify_anchor_skips_plugin_code_profile(monkeypatch):
+    monkeypatch.setattr(settings.media, "metadata_policy_by_profile", {"plugin_demo": "bangumi_primary"})
+    svc = MetadataService(register_builtins=True)
+    svc._ensure_builtin()
+    calls = []
+    monkeypatch.setattr(svc, "search", lambda **kwargs: calls.append(kwargs) or [])
+    media = SimpleNamespace(title="DEMO-001", year="2024", type=ProviderMediaType.SERIES, content_profile="plugin_demo")
+
+    assert svc.identify_anchor(media) is False
+    assert calls == []
+
+
+def test_resolve_subscription_policy_uses_profile_mapping(monkeypatch):
+    monkeypatch.setattr(settings.media, "metadata_policy_by_profile", {"anime": "bangumi_primary"})
+    svc, _ = _service()
+
+    class _Sub:
+        metadata_policy = None
+        anchor_provider = None
+        content_profile = "anime"
+
+    assert svc.resolve_subscription_policy(_Sub()).key == "bangumi_primary"
+
+
+def test_compose_for_media_merges_linked_identity_refs_without_changing_primary():
+    svc, repo = _service()
+    identity = SimpleNamespace(IDENTITY_ID="id-linked")
+    repo.find_by_ref = lambda *args, **kwargs: identity
+    repo.list_refs = lambda identity_id: [
+        SimpleNamespace(PROVIDER="douban", EXTERNAL_ID="1292052", MEDIA_TYPE="movie", SCOPE="default")
+    ]
+
+    class _MediaInfo:
+        type = ProviderMediaType.MOVIE
+        tmdb_id = "278"
+        douban_id = None
+        title = "肖申克的救赎"
+        year = "1994"
+
+    snapshot = svc.compose_for_media(_MediaInfo(), persist=True)
+
+    assert snapshot is not None
+    assert snapshot.primary_provider == "tmdb"
+    refs = {(ref.provider, ref.external_id) for ref in snapshot.refs}
+    assert ("tmdb", "278") in refs
+    assert ("douban", "1292052") in refs
+    assert "douban" in repo.saved[-1][1]["providers"]
 
 
 def test_identify_anchor_follows_policy(monkeypatch):

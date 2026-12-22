@@ -179,6 +179,13 @@ class TransferQueueService:
             media_type=payload.get("media_type"),
             season=payload.get("season"),
             fallback_episode=payload.get("fallback_episode"),
+            identity_id=payload.get("identity_id"),
+            anchor_provider=payload.get("anchor_provider") or payload.get("source_provider"),
+            anchor_external_id=payload.get("anchor_external_id"),
+            content_profile=payload.get("content_profile"),
+            title=payload.get("title"),
+            year=payload.get("year"),
+            poster=payload.get("poster"),
             post_process=post_process,
         )
         self._record(payload, LifecycleStage.TRANSFERRING, LifecycleStatus.RUNNING, "transfer.started", task)

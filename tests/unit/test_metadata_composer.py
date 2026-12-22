@@ -186,6 +186,17 @@ def test_resolve_policy_priority():
     assert resolve_policy("provider_only:custom").primary == "custom"
 
 
+def test_resolve_policy_supports_profile_overrides_with_correct_priority():
+    profiles = {"anime": "bangumi_primary"}
+    assert resolve_policy(None, content_profile="anime", profile_policies=profiles).key == "bangumi_primary"
+    assert resolve_policy("tmdb_primary", content_profile="anime", profile_policies=profiles).key == "tmdb_primary"
+    assert (
+        resolve_policy(None, anchor_provider="douban", content_profile="anime", profile_policies=profiles).key
+        == "douban_primary"
+    )
+    assert resolve_policy(None, content_profile="default", profile_policies=profiles).key == "tmdb_primary"
+
+
 def test_media_type_resolved_from_records():
     snapshot = MetadataComposer().compose("id-1", [_douban_record()], get_preset("douban_primary"))
     assert snapshot.media_type == ProviderMediaType.SERIES

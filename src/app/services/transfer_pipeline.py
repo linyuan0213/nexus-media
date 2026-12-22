@@ -108,6 +108,13 @@ class TransferPipeline:
             episode=task.episode,
             fallback_episode=task.fallback_episode,
             dst_backend=dst_backend,
+            identity_id=task.identity_id,
+            anchor_provider=task.anchor_provider,
+            anchor_external_id=task.anchor_external_id,
+            content_profile=task.content_profile,
+            title=task.title,
+            year=task.year,
+            poster=task.poster,
         )
 
         if not success:
