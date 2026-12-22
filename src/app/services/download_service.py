@@ -74,6 +74,61 @@ class DownloadService:
             raise ServiceError("元数据网关不可用")
         return self._metadata_gateway
 
+    def _resolve_download_media(
+        self,
+        title: str,
+        subtitle: str | None = None,
+        *,
+        media_type: ProviderMediaType | str | None = None,
+        year: str | int | None = None,
+        tmdb_id: str | int | None = None,
+        anchor_provider: str | None = None,
+        anchor_external_id: str | int | None = None,
+        identity_id: str | None = None,
+        content_profile: str | None = None,
+    ) -> MediaInfo:
+        """优先使用调用方已有的身份；仅在没有任何身份线索时才按标题识别."""
+        resolved_type = ProviderMediaType.from_value(media_type)
+        if resolved_type == ProviderMediaType.UNKNOWN:
+            resolved_type = None
+        provider = str(anchor_provider or "").strip()
+        external = str(anchor_external_id or "").strip()
+        tmdb = str(tmdb_id or "").strip()
+        profile = str(content_profile or "").strip()
+        has_identity = bool((provider and external) or tmdb.isdigit()) and resolved_type is not None
+
+        media = None
+        if not has_identity:
+            kwargs: dict[str, Any] = {"subtitle": subtitle}
+            if resolved_type is not None:
+                kwargs["media_type"] = resolved_type
+            if year not in (None, ""):
+                kwargs["year"] = str(year)
+            media = self._gw().resolve_by_title(title, **kwargs)
+        if media is None:
+            media = MediaInfo()
+        if not media.title:
+            media.title = title
+
+        if resolved_type is not None:
+            media.type = resolved_type
+        if profile:
+            media.content_profile = profile
+        elif resolved_type == ProviderMediaType.ANIME and media.content_profile == "default":
+            media.content_profile = "anime"
+        if year not in (None, ""):
+            media.year = str(year)
+        if provider and external:
+            media.anchor_provider = provider
+            media.anchor_external_id = external
+            if provider.lower() == "tmdb" and external.isdigit():
+                media.tmdb_id = external
+        if tmdb.isdigit():
+            media.tmdb_id = tmdb
+        if identity_id:
+            media.identity_id = str(identity_id)
+        return media
+
     # ---------- 下载编排 ----------
 
     def _resolve_download_url(self, page_url: str, enclosure: str | None) -> str:
@@ -98,33 +153,21 @@ class DownloadService:
         fail_messages = []
         for res in results:
             enclosure = self._resolve_download_url(res.PAGEURL, res.ENCLOSURE)
-            media = self._gw().resolve_by_title(
+            media = self._resolve_download_media(
                 res.TITLE or res.TORRENT_NAME,
                 subtitle=res.DESCRIPTION,
+                media_type=getattr(res, "TYPE", None),
+                year=getattr(res, "YEAR", None),
+                tmdb_id=getattr(res, "TMDBID", None),
+                anchor_provider=getattr(res, "ANCHOR_PROVIDER", None),
+                anchor_external_id=getattr(res, "ANCHOR_EXTERNAL_ID", None),
+                identity_id=getattr(res, "IDENTITY_ID", None),
+                content_profile=getattr(res, "CONTENT_PROFILE", None),
             )
-            if not media:
-                # 识别失败时，用搜索记录已有的数据创建最小 MediaInfo
-                media = MediaInfo()
-                media.title = res.TITLE or res.TORRENT_NAME
-                if getattr(res, "ANCHOR_PROVIDER", None) and getattr(res, "ANCHOR_EXTERNAL_ID", None):
-                    media.anchor_provider = res.ANCHOR_PROVIDER
-                    media.anchor_external_id = res.ANCHOR_EXTERNAL_ID
-                    media.identity_id = getattr(res, "IDENTITY_ID", None)
-                    media.content_profile = getattr(res, "CONTENT_PROFILE", None) or "default"
-                elif str(res.TMDBID or "").isdigit():
-                    media.tmdb_id = res.TMDBID
-                if res.POSTER:
-                    media.poster_path = res.POSTER
-            else:
-                if getattr(res, "ANCHOR_PROVIDER", None) and getattr(res, "ANCHOR_EXTERNAL_ID", None):
-                    media.anchor_provider = res.ANCHOR_PROVIDER
-                    media.anchor_external_id = res.ANCHOR_EXTERNAL_ID
-                    media.identity_id = getattr(res, "IDENTITY_ID", None)
-                    media.content_profile = getattr(res, "CONTENT_PROFILE", None) or "default"
-                elif str(res.TMDBID or "").isdigit() and not media.tmdb_id:
-                    media.tmdb_id = res.TMDBID
-                if res.POSTER and not media.poster_path:
-                    media.poster_path = res.POSTER
+            if res.POSTER and not media.poster_path:
+                media.poster_path = res.POSTER
+            if getattr(res, "OVERVIEW", None) and not media.overview:
+                media.overview = res.OVERVIEW
             poster = unwrap_display_image_url(media.poster_path or "")
             media.poster_path = preferred_profile_poster(
                 poster,
@@ -184,19 +227,30 @@ class DownloadService:
         dl_setting: str,
         user_name: str,
         user_id: int | None = None,
+        media_type: ProviderMediaType | str | None = None,
+        year: str | int | None = None,
+        tmdb_id: str | int | None = None,
+        anchor_provider: str | None = None,
+        anchor_external_id: str | int | None = None,
+        identity_id: str | None = None,
+        content_profile: str | None = None,
     ) -> DownloadResultDTO:
         """从下载链接添加下载"""
         enclosure = self._resolve_download_url(page_url, enclosure)
         if not title or not enclosure:
             return DownloadResultDTO(success=False, message="种子信息有误")
 
-        media = self._gw().resolve_by_title(title, subtitle=description)
-        if not media:
-            # 识别完全失败时，用原始资源名创建最小 MediaInfo
-            media = MediaInfo()
-        # 如果识别成功但 TMDB 查询失败导致 title 为空，用传入的 title 回退
-        if not media.title:
-            media.title = title
+        media = self._resolve_download_media(
+            title,
+            subtitle=description,
+            media_type=media_type,
+            year=year,
+            tmdb_id=tmdb_id,
+            anchor_provider=anchor_provider,
+            anchor_external_id=anchor_external_id,
+            identity_id=identity_id,
+            content_profile=content_profile,
+        )
 
         # 保存站点原始资源名称，用于下载历史记录和后续识别
         media.org_string = title

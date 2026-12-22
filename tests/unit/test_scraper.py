@@ -2,8 +2,13 @@
 
 import os
 import tempfile
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from app.core.settings import settings
+from app.domain.media_types import ProviderMediaType
+from app.media.models import MediaInfo
+from app.media.scraper import Scraper
 from app.media.scraper.chinese_credits import ChineseCredits
 from app.media.scraper.image_downloader import ImageDownloader
 
@@ -260,3 +265,138 @@ class TestMediaLibrary:
             assert result == "11111"
         finally:
             os.unlink(nfo_path)
+
+
+def test_compose_standard_snapshot_uses_transfer_ledger_bangumi_anchor():
+    ledger_row = SimpleNamespace(
+        ANCHOR_PROVIDER="bangumi",
+        ANCHOR_EXTERNAL_ID="486347",
+        CONTENT_PROFILE="anime",
+        IDENTITY_ID="identity-bgm",
+        MEDIA_TYPE="anime",
+        TMDBID=0,
+        TITLE="药屋少女的呢喃 第二季",
+        YEAR="2024",
+    )
+    repo = MagicMock()
+    repo.get_transfer_info_by_dest_path.return_value = [ledger_row]
+    gateway = MagicMock()
+    gateway.compose_for_media.return_value = object()
+    scraper = Scraper.__new__(Scraper)
+    scraper._metadata_gateway = gateway
+    scraper._download_history_tmdb = MagicMock(return_value=(None, "", None, None, None))
+    media_info = MediaInfo(
+        type=ProviderMediaType.SERIES,
+        title="药屋少女的呢喃 第二季",
+        begin_season=2,
+        begin_episode=25,
+    )
+    file_path = "/media/动漫/药屋少女的呢喃 (2023)/Season 2/S02E25.mkv"
+
+    with patch("app.media.scraper.TransferRepository", return_value=repo):
+        snapshot = scraper._compose_standard_snapshot(file_path, media_info)
+
+    assert snapshot is not None
+    assert media_info.anchor_provider == "bangumi"
+    assert media_info.anchor_external_id == "486347"
+    assert media_info.identity_id == "identity-bgm"
+    assert media_info.type == ProviderMediaType.ANIME
+    assert media_info.content_profile == "anime"
+    kwargs = gateway.compose_for_media.call_args.kwargs
+    assert kwargs["anchor_provider"] == "bangumi"
+    assert kwargs["content_profile"] == "anime"
+    assert kwargs["with_episodes"] is True
+
+
+def test_compose_standard_snapshot_uses_identity_refs_when_ledger_has_no_anchor():
+    ledger_row = SimpleNamespace(
+        ANCHOR_PROVIDER=None,
+        ANCHOR_EXTERNAL_ID=None,
+        CONTENT_PROFILE="anime",
+        IDENTITY_ID="identity-bgm",
+        MEDIA_TYPE="anime",
+        TMDBID=0,
+        TITLE="药屋少女的呢喃 第二季",
+        YEAR="2024",
+    )
+    repo = MagicMock()
+    repo.get_transfer_info_by_dest_path.return_value = [ledger_row]
+    gateway = MagicMock()
+    gateway.identity_detail.return_value = {
+        "refs": [
+            {"PROVIDER": "bangumi", "EXTERNAL_ID": "486347"},
+            {"PROVIDER": "tmdb", "EXTERNAL_ID": "24680"},
+        ]
+    }
+    gateway.compose_for_media.return_value = object()
+    scraper = Scraper.__new__(Scraper)
+    scraper._metadata_gateway = gateway
+    scraper._download_history_tmdb = MagicMock(return_value=(None, "", None, None, None))
+    media_info = MediaInfo(type=ProviderMediaType.SERIES, title="药屋少女的呢喃 第二季")
+
+    with patch("app.media.scraper.TransferRepository", return_value=repo):
+        snapshot = scraper._compose_standard_snapshot(
+            "/media/动漫/药屋少女的呢喃 (2023)/Season 2/S02E25.mkv", media_info
+        )
+
+    assert snapshot is not None
+    assert media_info.anchor_provider == "bangumi"
+    assert media_info.anchor_external_id == "486347"
+    assert media_info.identity_id == "identity-bgm"
+    assert media_info.content_profile == "anime"
+    gateway.identity_detail.assert_called_once_with("identity-bgm", allow_private=True)
+
+
+def test_profile_media_info_keeps_filename_season_episode(monkeypatch):
+    parsed = SimpleNamespace(
+        content_profile="anime",
+        anchor_external_id="486347",
+        anchor_provider="bangumi",
+        type=ProviderMediaType.ANIME,
+    )
+    parser = MagicMock()
+    parser.extract.return_value = parsed
+    monkeypatch.setattr("app.media.scraper.ParserChain", lambda: parser)
+
+    media_info = Scraper._profile_media_info("/media/动漫/药屋少女的呢喃 (2023)/Season 2/S02E25.mkv")
+
+    assert media_info is not None
+    assert media_info.begin_season == 2
+    assert media_info.begin_episode == 25
+    assert media_info.anchor_provider == "bangumi"
+    assert media_info.anchor_external_id == "486347"
+
+
+def test_compose_standard_snapshot_uses_profile_policy_search_fallback(monkeypatch):
+    monkeypatch.setattr(settings.media, "metadata_default_policy", "tmdb_primary")
+    monkeypatch.setattr(settings.media, "metadata_policy_by_profile", {"anime": "bangumi_primary"})
+    gateway = MagicMock()
+    gateway.policy_for_media = None
+    gateway.identify_anchor.return_value = False
+    gateway.search.return_value = [
+        {
+            "title": "测试动画",
+            "media_type": "anime",
+            "ref": {"provider": "bangumi", "external_id": "486347"},
+        }
+    ]
+    gateway.compose_for_media.return_value = object()
+    repo = MagicMock()
+    repo.get_transfer_info_by_dest_path.return_value = []
+    scraper = Scraper.__new__(Scraper)
+    scraper._metadata_gateway = gateway
+    scraper._download_history_tmdb = MagicMock(return_value=(None, "", None, None, None))
+    media_info = MediaInfo(type=ProviderMediaType.ANIME, title="测试动画", content_profile="anime", begin_season=2)
+
+    with patch("app.media.scraper.TransferRepository", return_value=repo):
+        snapshot = scraper._compose_standard_snapshot(
+            "/media/动漫/测试动画/Season 2/S02E25.mkv",
+            media_info,
+        )
+
+    assert snapshot is not None
+    assert media_info.anchor_provider == "bangumi"
+    assert media_info.anchor_external_id == "486347"
+    assert gateway.search.call_args.kwargs["provider"] == "bangumi"
+    assert gateway.compose_for_media.call_args.kwargs["anchor_provider"] == "bangumi"
+    assert gateway.compose_for_media.call_args.kwargs["policy"] is None

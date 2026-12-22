@@ -11,6 +11,18 @@ from app.domain.media_types import ProviderMediaType
 from app.media.metadata.gateway import MetadataContext, MetadataGateway
 
 
+def test_policy_for_media_delegates_profile_context():
+    service = MagicMock()
+    service.get_policy.return_value = SimpleNamespace(key="bangumi_primary")
+    gateway = MetadataGateway(service)
+    media = SimpleNamespace(content_profile="anime", anchor_provider=None)
+
+    resolved = gateway.policy_for_media(media)
+
+    assert resolved.key == "bangumi_primary"
+    service.get_policy.assert_called_once_with(None, anchor_provider="", content_profile="anime")
+
+
 def test_resolve_by_title_reuses_cache_for_same_context():
     service = MagicMock()
     media_service = MagicMock()
@@ -29,6 +41,25 @@ def test_resolve_by_title_reuses_cache_for_same_context():
     assert first is not None and second is not None
     assert first.title == second.title
     assert media_service.get_media_info.call_count == 1
+
+
+def test_resolve_by_title_cache_false_bypasses_and_preserves_title_cache():
+    service = MagicMock()
+    media_service = MagicMock()
+    media_service.get_media_info.side_effect = [
+        SimpleNamespace(title="Cached"),
+        SimpleNamespace(title="Fresh"),
+    ]
+    gateway = MetadataGateway(service, media_service=media_service, default_ttl=60)
+
+    first = gateway.resolve_by_title("Demo", cache=True)
+    fresh = gateway.resolve_by_title("Demo", cache=False)
+    cached_again = gateway.resolve_by_title("Demo", cache=True)
+
+    assert first is not None and first.title == "Cached"
+    assert fresh is not None and fresh.title == "Fresh"
+    assert cached_again is not None and cached_again.title == "Cached"
+    assert media_service.get_media_info.call_count == 2
 
 
 def test_resolve_by_title_cache_isolated_by_year_and_permissions():

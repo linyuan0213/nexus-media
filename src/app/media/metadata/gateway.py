@@ -365,10 +365,11 @@ class MetadataGateway:
         )
         lock = self._lock_for(key)
         with lock:
-            cached = self._title_cache.get(key)
-            if cached is not None and cached[0] > time.monotonic():
-                self._metrics["title_hit"] += 1
-                return copy.deepcopy(cached[1])
+            if cache:
+                cached = self._title_cache.get(key)
+                if cached is not None and cached[0] > time.monotonic():
+                    self._metrics["title_hit"] += 1
+                    return copy.deepcopy(cached[1])
             try:
                 info = self._media.get_media_info(
                     title=safe_title,
@@ -384,10 +385,11 @@ class MetadataGateway:
                 self._metrics["title_error"] += 1
                 raise
             if info is not None:
-                self._title_cache[key] = (
-                    time.monotonic() + (ttl or self._default_ttl),
-                    copy.deepcopy(info),
-                )
+                if cache:
+                    self._title_cache[key] = (
+                        time.monotonic() + (ttl or self._default_ttl),
+                        copy.deepcopy(info),
+                    )
                 self._metrics["title_call"] += 1
             return info
 
@@ -1031,6 +1033,26 @@ class MetadataGateway:
         policy: str | None = None,
     ) -> bool:
         return bool(self._service.identify_anchor(media_info, policy=policy))
+
+    def policy_for_media(
+        self,
+        media_info: Any,
+        *,
+        policy: str | None = None,
+        content_profile: str | None = None,
+        anchor_provider: str | None = None,
+    ) -> Any:
+        profile = content_profile
+        if profile is None:
+            profile = getattr(media_info, "content_profile", "default") or "default"
+        anchor = anchor_provider
+        if anchor is None:
+            anchor = getattr(media_info, "anchor_provider", "") or ""
+        return self._service.get_policy(
+            policy,
+            anchor_provider=anchor,
+            content_profile=profile,
+        )
 
     def compose_for_media(
         self,

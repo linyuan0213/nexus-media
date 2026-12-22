@@ -116,6 +116,37 @@ def test_tv_season_and_episode_nfo_from_snapshot(tmp_path):
     assert "<episode>1</episode>" in episode_xml
 
 
+def test_nfo_uniqueids_include_identity_tmdb_mapping(tmp_path):
+    downloader = _FakeDownloader()
+    gateway = SimpleNamespace(
+        provider_is_virtual=lambda _provider: False,
+        provider_uniqueid_fallback=lambda _provider: "",
+        provider_descriptor=lambda _provider: None,
+        provider_rating_max=lambda _provider: 10,
+        identity_detail=lambda _identity_id, **_kwargs: {
+            "refs": [
+                {"PROVIDER": "bangumi", "EXTERNAL_ID": "486347"},
+                {"PROVIDER": "tmdb", "EXTERNAL_ID": "24680"},
+            ]
+        },
+    )
+    generator = NfoGenerator(downloader, metadata_gateway=cast(Any, gateway))
+    snapshot = _snapshot(
+        identity_id="identity-bgm",
+        media_type=ProviderMediaType.ANIME,
+        primary_provider="bangumi",
+        refs=[ProviderRef(provider="bangumi", external_id="486347")],
+    )
+
+    generator.gen_tv_nfo_from_snapshot(snapshot, {"basic": True}, str(tmp_path))
+
+    xml, path = downloader.saved[0]
+    assert path.endswith("tvshow.nfo")
+    assert '<uniqueid type="bangumi" default="true">486347</uniqueid>' in xml
+    assert '<uniqueid type="tmdb" default="false">24680</uniqueid>' in xml
+    assert "<tmdbid>24680</tmdbid>" in xml
+
+
 def test_scraper_snapshot_movie_path_writes_nfo(tmp_path):
     from app.media.scraper import Scraper
 

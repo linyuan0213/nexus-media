@@ -131,9 +131,11 @@ def resolve_policy(
     explicit: MetadataPolicy | str | None,
     *,
     anchor_provider: str | None = None,
+    content_profile: str | None = None,
+    profile_policies: dict[str, str] | None = None,
     system_default: str = DEFAULT_POLICY_KEY,
 ) -> MetadataPolicy:
-    """策略解析顺序：显式设置 > 锚点来源默认 > 系统默认."""
+    """策略解析顺序：显式设置 > 锚点来源默认 > 画像策略 > 系统默认."""
     if isinstance(explicit, MetadataPolicy):
         return explicit
     if explicit:
@@ -141,4 +143,9 @@ def resolve_policy(
     if anchor_provider and anchor_provider not in {"content_id", "local", "preview"}:
         # 插件 provider 没有公共字段优先级时，跟随来源就是只使用该来源。
         return get_preset(ANCHOR_POLICY.get(anchor_provider, f"provider_only:{anchor_provider}"))
+    profile = str(content_profile or "").strip()
+    if profile and isinstance(profile_policies, dict):
+        profile_policy = str(profile_policies.get(profile) or "").strip()
+        if profile_policy:
+            return get_preset(profile_policy)
     return get_preset(system_default)

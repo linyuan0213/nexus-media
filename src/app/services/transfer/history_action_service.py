@@ -27,14 +27,16 @@ class HistoryActionService:
         records = self._load_records(logids)
         found = {int(record.ID) for record in records}
         if records:
+            purged_at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
             for record in records:
                 raw_id = decode_ledger_id(record.ID)
                 if raw_id is not None:
-                    self._history.purge_ledger_by_id(raw_id)
+                    self._history.purge_ledger_by_id(raw_id, purged_at)
                     continue
                 self._history.purge_ledger_by_dest(
                     str(record.DEST_PATH or ""),
                     str(record.DEST_FILENAME or ""),
+                    purged_at,
                 )
                 self._history.delete_transfer_logs([record.ID])
                 self._history.delete_transfer_blacklist(

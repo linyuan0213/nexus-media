@@ -676,7 +676,15 @@ class PydanticChatAgent:
     def _checkpoint(self, session_id: str, user_id: str, channel: str, messages: list) -> None:
         """持久化 pydantic-ai 消息历史（会话恢复/断点续跑的输入快照）"""
         try:
-            blob = [m.model_dump(mode="json") if hasattr(m, "model_dump") else m for m in messages]
+            try:
+                # ModelMessage 在新版 pydantic-ai 中是 dataclass，且响应包含 timedelta/datetime；
+                # TypeAdapter 按消息模型统一转换为 JSON 可序列化结构。
+                blob = _CHECKPOINT_TA.dump_python(messages, mode="json")
+            except Exception:
+                blob = [
+                    m.model_dump(mode="json") if hasattr(m, "model_dump") else JsonUtils.to_jsonable(m)
+                    for m in messages
+                ]
             if self._conversation_store is not None:
                 try:
                     self._conversation_store.save_checkpoint(

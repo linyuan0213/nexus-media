@@ -102,6 +102,13 @@ class DownloadLinkRequest(BaseModel):
     downloadvolumefactor: str | None = None
     dl_dir: str | None = None
     dl_setting: str | None = None
+    media_type: str | None = None
+    year: str | None = None
+    tmdb_id: str | int | None = None
+    anchor_provider: str | None = None
+    anchor_external_id: str | None = None
+    identity_id: str | None = None
+    content_profile: str | None = None
 
 
 class DownloadTorrentRequest(BaseModel):
@@ -337,6 +344,13 @@ def download_link(
                 dl_setting=req.dl_setting or "",
                 user_name=user.nickname or user.username,
                 user_id=user.user_id,
+                media_type=req.media_type,
+                year=req.year,
+                tmdb_id=req.tmdb_id,
+                anchor_provider=req.anchor_provider,
+                anchor_external_id=req.anchor_external_id,
+                identity_id=req.identity_id,
+                content_profile=req.content_profile,
             )
         except Exception as e:
             ExceptionUtils.exception_traceback(e)

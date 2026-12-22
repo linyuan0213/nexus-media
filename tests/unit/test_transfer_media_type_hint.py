@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+from app.core.settings import settings
 from app.domain.media_types import ProviderMediaType
 from app.services.transfer.filetransfer_service import FileTransferService
 
@@ -35,3 +36,11 @@ def test_anime_profile_overrides_legacy_tv_record_type():
     )
     FileTransferService._apply_download_record_hint(media, record)
     assert media.type == ProviderMediaType.ANIME
+
+
+def test_transfer_policy_key_uses_anime_profile_mapping(monkeypatch):
+    monkeypatch.setattr(settings.media, "metadata_default_policy", "tmdb_primary")
+    monkeypatch.setattr(settings.media, "metadata_policy_by_profile", {"anime": "bangumi_primary"})
+    media = SimpleNamespace(content_profile="anime", anchor_provider=None)
+
+    assert FileTransferService._policy_key_for_media(None, media) == "bangumi_primary"

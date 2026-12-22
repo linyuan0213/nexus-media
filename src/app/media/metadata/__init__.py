@@ -3,7 +3,7 @@
 P0 只包含 DTO、错误、注册表、策略与合成器；不接线上链路。
 """
 
-from .composer import MetadataComposer
+from .composer import MetadataComposer, compute_snapshot_hash
 from .errors import (
     ProviderAuthError,
     ProviderError,
@@ -66,6 +66,7 @@ __all__ = [
     "MatchResult",
     "MediaMetadata",
     "MetadataComposer",
+    "compute_snapshot_hash",
     "MetadataOrchestrator",
     "MetadataPolicy",
     "MetadataRegistry",
