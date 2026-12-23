@@ -57,8 +57,8 @@ class Jellyfin(_IMediaClient):
                 required=False,
                 title="媒体播放地址",
                 type="text",
-                tooltip="配置播放设备的访问地址，用于媒体详情页跳转播放页面；如为https则需要增加https://前缀，留空则默认与服务器地址一致",
-                placeholder="http://127.0.0.1:8096",
+                tooltip=_IMediaClient.PLAY_HOST_TOOLTIP,
+                placeholder="{scheme}://{host}:8096",
             ),
             ConfigField(
                 id="user_id",
@@ -94,14 +94,7 @@ class Jellyfin(_IMediaClient):
                     self._host = "http://" + self._host
                 if not self._host.endswith("/"):
                     self._host = self._host + "/"
-            self._play_host = self._client_config.get("play_host")
-            if not self._play_host:
-                self._play_host = self._host
-            else:
-                if not self._play_host.startswith("http"):
-                    self._play_host = "http://" + self._play_host
-                if not self._play_host.endswith("/"):
-                    self._play_host = self._play_host + "/"
+            self._play_host = self.normalize_play_host(self._client_config.get("play_host"), self._host)
             self._apikey = self._client_config.get("api_key")
             if self._host and self._apikey:
                 _user_id = self._client_config.get("user_id")
@@ -145,7 +138,7 @@ class Jellyfin(_IMediaClient):
             else:
                 log.error(f"[{self.client_name}]Users/Views 未获取到返回数据")
                 return []
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -166,7 +159,7 @@ class Jellyfin(_IMediaClient):
             else:
                 log.error(f"[{self.client_name}]Users 未获取到返回数据")
                 return 0
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -185,7 +178,7 @@ class Jellyfin(_IMediaClient):
             if res:
                 return res.json()
             log.error(f"[{self.client_name}]Users 未获取到返回数据")
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -223,7 +216,7 @@ class Jellyfin(_IMediaClient):
                 return res.json().get("Id")
             else:
                 log.error(f"[{self.client_name}]System/Info 未获取到返回数据")
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -279,7 +272,7 @@ class Jellyfin(_IMediaClient):
             else:
                 log.error(f"[{self.client_name}]System/ActivityLog/Entries 未获取到返回数据")
                 return []
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -302,7 +295,7 @@ class Jellyfin(_IMediaClient):
             else:
                 log.error(f"[{self.client_name}]Items/Counts 未获取到返回数据")
                 return {}
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -329,7 +322,7 @@ class Jellyfin(_IMediaClient):
                             not year or str(res_item.get("ProductionYear")) == str(year)
                         ):
                             return res_item.get("Id")
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -370,7 +363,7 @@ class Jellyfin(_IMediaClient):
                                 }
                             )
                             return ret_movies
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -420,7 +413,7 @@ class Jellyfin(_IMediaClient):
                         }
                     )
                 return exists_episodes
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -475,18 +468,19 @@ class Jellyfin(_IMediaClient):
                         # 查询当前剧集的图片
                         img_url = self.get_remote_image_by_id(res_item.get("Id"), "Primary")
                         # 没查到tmdb图片则判断播放地址是不是外网，使用jellyfin刮削的图片（直接挂载网盘场景）
+                        image_host = self.get_static_play_host(self._play_host, self._host)
                         if (
                             not img_url
-                            and not IpUtils.is_internal(self._play_host)
+                            and not IpUtils.is_internal(image_host)
                             and res_item.get("ImageTags", {}).get("Primary")
                         ):
                             return "{}Items/{}/Images/Primary?maxHeight=225&maxWidth=400&tag={}&quality=90".format(
-                                self._play_host,
+                                image_host,
                                 res_item.get("Id"),
                                 res_item.get("ImageTags", {}).get("Primary"),
                             )
                         return img_url
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -513,7 +507,7 @@ class Jellyfin(_IMediaClient):
             else:
                 log.error(f"[{self.client_name}]Items/RemoteImages 未获取到返回数据")
                 return None
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -536,7 +530,7 @@ class Jellyfin(_IMediaClient):
                 return self.get_nt_image_url(image_url)
             return image_url
         else:
-            host = self._play_host or self._host
+            host = self.get_static_play_host(self._play_host, self._host)
             image_url = f"{host}Items/{item_id}/Images/Primary"
             if IpUtils.is_internal(host):
                 return self.get_nt_image_url(url=image_url, remote=True)
@@ -550,7 +544,7 @@ class Jellyfin(_IMediaClient):
         try:
             res = HttpClient().post(req_url, headers=self._auth_headers())
             return bool(res)
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -570,7 +564,7 @@ class Jellyfin(_IMediaClient):
                 return True
             else:
                 log.info(f"[{self.client_name}]刷新媒体库失败，无法连接Jellyfin！")
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -640,7 +634,7 @@ class Jellyfin(_IMediaClient):
                 return self.get_nt_image_url(image_url)
             return image_url
         else:
-            host = self._play_host or self._host
+            host = self.get_static_play_host(self._play_host, self._host)
             image_url = f"{host}Items/{item_id}/Images/Backdrop?tag={image_tag}&fillWidth=666&api_key={self._apikey}"
             if IpUtils.is_internal(host):
                 return self.get_nt_image_url(url=image_url, remote=True)
@@ -667,7 +661,7 @@ class Jellyfin(_IMediaClient):
                 return self.get_nt_image_url(image_url)
             return image_url
         else:
-            host = self._play_host or self._host
+            host = self.get_static_play_host(self._play_host, self._host)
             image_url = (
                 f"{host}Items/{item_id}/Images/Primary?tag={image_tag}&fillWidth=666&api_key={self._apikey}&quality=96"
             )
@@ -688,7 +682,7 @@ class Jellyfin(_IMediaClient):
             res = HttpClient().get(req_url, headers=self._auth_headers())
             if res and res.status_code == 200:
                 return res.json()
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -727,7 +721,7 @@ class Jellyfin(_IMediaClient):
                         }
                     elif "Folder" in result.get("Type"):
                         yield from self.get_items(result.get("Id"))
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -757,7 +751,7 @@ class Jellyfin(_IMediaClient):
                     if session.get("NowPlayingItem") and not session.get("PlayState", {}).get("IsPaused"):
                         playing_sessions.append(session)
             return playing_sessions
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -826,7 +820,7 @@ class Jellyfin(_IMediaClient):
                 return ret_resume
             else:
                 log.error(f"[{self.client_name}]Users/Items/Resume 未获取到返回数据")
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)
@@ -865,7 +859,7 @@ class Jellyfin(_IMediaClient):
                 return ret_latest
             else:
                 log.error(f"[{self.client_name}]Users/Items/Latest 未获取到返回数据")
-        except (InfrastructureError, MediaServerError):
+        except InfrastructureError, MediaServerError:
             raise
         except Exception as e:  # noqa: BLE001
             ExceptionUtils.exception_traceback(e)

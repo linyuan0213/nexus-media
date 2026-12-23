@@ -17,6 +17,10 @@ class _IMediaClient(metaclass=ABCMeta):
     client_type = ""
     client_name = ""
     config_schema: MediaServerConfigSchema | None = None
+    PLAY_HOST_TOOLTIP = (
+        "配置浏览器访问地址；支持 {scheme}、{host} 占位符（如 {scheme}://{host}:端口），"
+        "由前端按当前访问 Nexus 的主机动态替换；留空则默认使用服务器地址"
+    )
 
     def get_db_config(self, name, repo=None):
         """从数据库获取配置，兼容旧配置文件"""
@@ -183,6 +187,26 @@ class _IMediaClient(metaclass=ABCMeta):
             f"用户ID无效：“{configured}”不是 {client_name} 的用户 Id。"
             "请填写用户 ID（一串 32 位十六进制字符），不要填登录用户名；留空则自动使用管理员。"
         )
+
+    @staticmethod
+    def normalize_play_host(play_host: Any, host: Any) -> str:
+        """规范化媒体播放地址；保留 {scheme}/{host} 动态占位符."""
+        value = str(play_host or "").strip() or str(host or "").strip()
+        if not value:
+            return ""
+        if value.startswith("//") or re.match(r"^(?:[a-z][a-z0-9+.-]*|\{scheme\})://", value, re.IGNORECASE):
+            normalized = value
+        else:
+            normalized = "http://" + value
+        return normalized if normalized.endswith("/") else normalized + "/"
+
+    @staticmethod
+    def get_static_play_host(play_host: Any, host: Any) -> str:
+        """图片等非浏览器 URL 使用具体主机，避免写入动态占位符."""
+        value = str(play_host or "").strip()
+        if not value or re.search(r"\{[^{}]+\}", value):
+            return str(host or "")
+        return value
 
     @staticmethod
     def get_nt_image_url(url, remote=False):

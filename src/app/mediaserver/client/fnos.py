@@ -61,8 +61,8 @@ class FnOS(_IMediaClient):
                 required=False,
                 title="媒体播放地址",
                 type="text",
-                tooltip="配置播放设备的访问地址，用于媒体详情页跳转播放页面；如为https则需要增加https://前缀，留空则默认与服务器地址一致",
-                placeholder="http://127.0.0.1:8003",
+                tooltip=_IMediaClient.PLAY_HOST_TOOLTIP,
+                placeholder="{scheme}://{host}:8003",
             ),
         ],
     )
@@ -95,14 +95,7 @@ class FnOS(_IMediaClient):
                     self._host = "http://" + self._host
                 if not self._host.endswith("/"):
                     self._host = self._host + "/"
-            self._play_host = self._client_config.get("play_host")
-            if not self._play_host:
-                self._play_host = self._host
-            else:
-                if not self._play_host.startswith("http"):
-                    self._play_host = "http://" + self._play_host
-                if not self._play_host.endswith("/"):
-                    self._play_host = self._play_host + "/"
+            self._play_host = self.normalize_play_host(self._client_config.get("play_host"), self._host)
             self._username = self._client_config.get("username")
             self._password = self._client_config.get("password")
             if self._username and self._password:
