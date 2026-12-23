@@ -1,6 +1,10 @@
 """内置 provider 映射适配器测试（无网络）."""
 
+from unittest.mock import MagicMock, patch
+
 from app.domain.media_types import MediaKind, ProviderMediaType
+from app.infrastructure.http.config import HttpClientConfig
+from app.media.external.bangumi import Bangumi
 from app.media.metadata import ProviderRef, SearchQuery
 from app.media.metadata.providers import (
     douban_detail_to_record,
@@ -421,3 +425,54 @@ def test_bangumi_provider_episodes_prefer_sort_and_keep_requested_season():
     )
 
     assert [(item.season_number, item.episode_number) for item in episodes] == [(2, 25), (2, 7)]
+
+
+def test_bangumi_client_episodes_uses_default_http_timeout():
+    getattr(Bangumi, "_Bangumi__invoke").cache_clear()
+    client = MagicMock()
+    response = MagicMock()
+    response.json.return_value = {"data": []}
+    client.get.return_value = response
+    captured = {}
+
+    def make_client(config):
+        captured["config"] = config
+        return client
+
+    try:
+        with patch("app.media.external.bangumi.HttpClient", side_effect=make_client):
+            assert Bangumi().episodes("486347") == []
+    finally:
+        getattr(Bangumi, "_Bangumi__invoke").cache_clear()
+
+    assert captured["config"].timeout == HttpClientConfig().timeout
+
+
+def test_bangumi_client_episodes_logs_warning_on_failure():
+    with (
+        patch.object(Bangumi, "_Bangumi__invoke", side_effect=TimeoutError("slow")),
+        patch("app.media.external.bangumi.log") as log_mock,
+    ):
+        assert Bangumi().episodes("486347") == []
+
+    log_mock.warn.assert_called_once()
+    assert "获取Bangumi分集失败" in log_mock.warn.call_args.args[0]
+
+
+def test_bangumi_provider_episodes_logs_warning_when_client_raises():
+    from app.media.metadata.providers import BangumiProvider
+
+    class _BrokenBangumi(_FakeBangumi):
+        def episodes(self, bid):
+            raise TimeoutError("slow")
+
+    provider = BangumiProvider(client=_BrokenBangumi({}))
+    with patch("app.media.metadata.providers.bangumi.log") as log_mock:
+        episodes = provider.episodes(
+            ProviderRef(provider="bangumi", external_id="486347", media_type=ProviderMediaType.ANIME),
+            2,
+            None,
+        )
+
+    assert episodes == []
+    log_mock.warn.assert_called_once()

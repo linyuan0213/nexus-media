@@ -61,8 +61,8 @@ class FnOS(_IMediaClient):
                 required=False,
                 title="媒体播放地址",
                 type="text",
-                tooltip="配置播放设备的访问地址，用于媒体详情页跳转播放页面；如为https则需要增加https://前缀，留空则默认与服务器地址一致",
-                placeholder="http://127.0.0.1:8003",
+                tooltip=_IMediaClient.PLAY_HOST_TOOLTIP,
+                placeholder="{scheme}://{host}:8003",
             ),
         ],
     )
@@ -95,14 +95,7 @@ class FnOS(_IMediaClient):
                     self._host = "http://" + self._host
                 if not self._host.endswith("/"):
                     self._host = self._host + "/"
-            self._play_host = self._client_config.get("play_host")
-            if not self._play_host:
-                self._play_host = self._host
-            else:
-                if not self._play_host.startswith("http"):
-                    self._play_host = "http://" + self._play_host
-                if not self._play_host.endswith("/"):
-                    self._play_host = self._play_host + "/"
+            self._play_host = self.normalize_play_host(self._client_config.get("play_host"), self._host)
             self._username = self._client_config.get("username")
             self._password = self._client_config.get("password")
             if self._username and self._password:
@@ -124,13 +117,13 @@ class FnOS(_IMediaClient):
                                 self._fnos = None
                             else:
                                 log.info(f"[{self.client_name}]FnOS服务器登录成功")
-                        except (InfrastructureError, NetworkError, MediaServerError):
+                        except InfrastructureError, NetworkError, MediaServerError:
                             raise
                         except Exception as e:  # type: ignore[unreachable]
                             ExceptionUtils.exception_traceback(e)
                             log.error(f"[{self.client_name}]FnOS服务器登录失败：{e!s}")
                             self._fnos = None
-                except (InfrastructureError, MediaServerError):
+                except InfrastructureError, MediaServerError:
                     raise
                 except Exception as e:
                     ExceptionUtils.exception_traceback(e)
@@ -278,7 +271,7 @@ class FnOS(_IMediaClient):
             if episode:
                 return f"{self._host}v/api/v1/sys/img{episode.get('posters')}"
             return None
-        except (InfrastructureError, NetworkError, MediaServerError):
+        except InfrastructureError, NetworkError, MediaServerError:
             raise
         except Exception as e:  # type: ignore[unreachable]
             ExceptionUtils.exception_traceback(e)
@@ -300,7 +293,7 @@ class FnOS(_IMediaClient):
                 return f"{self._host}v/api/v1/sys/img{episode.get('posters')}"
             else:
                 return f"{self._host}v/api/v1/sys/img{episode.get('still_path')}"
-        except (InfrastructureError, NetworkError, MediaServerError):
+        except InfrastructureError, NetworkError, MediaServerError:
             raise
         except Exception as e:  # type: ignore[unreachable]
             ExceptionUtils.exception_traceback(e)
@@ -352,22 +345,24 @@ class FnOS(_IMediaClient):
             return []
         try:
             self._libraries = self._fnos.get_library_list()
-        except (InfrastructureError, NetworkError, MediaServerError):
+        except InfrastructureError, NetworkError, MediaServerError:
             raise
         except Exception as err:  # type: ignore[unreachable]
             ExceptionUtils.exception_traceback(err)
             return []
         libraries = []
+        library_types = {
+            "movie": ProviderMediaType.MOVIE.value,
+            "tv": ProviderMediaType.SERIES.value,
+            "mix": ProviderMediaType.ANIME.value,
+            "mixed": ProviderMediaType.ANIME.value,
+        }
         for library in self._libraries:
-            match library.get("category"):
-                case "Movie":
-                    library_type = ProviderMediaType.MOVIE.value
-                    image_list = self.get_libraries_image(library.get("guid"), library.get("category"))
-                case "TV":
-                    library_type = ProviderMediaType.SERIES.value
-                    image_list = self.get_libraries_image(library.get("guid"), library.get("category"))
-                case _:
-                    continue
+            category = str(library.get("category") or "").strip()
+            library_type = library_types.get(category.casefold())
+            if not library_type:
+                continue
+            image_list = self.get_libraries_image(library.get("guid"), category)
             libraries.append(
                 {
                     "id": library.get("guid"),
@@ -385,7 +380,7 @@ class FnOS(_IMediaClient):
         """
         获取媒体服务器最近添加的媒体的图片列表
         param: library_key
-        param: type type的含义: Movie TV
+        param: type type的含义: Movie TV Mix
         """
         if not self._fnos:
             return ""
@@ -395,7 +390,7 @@ class FnOS(_IMediaClient):
         library_list = self._fnos.get_library_list()
         for library in library_list:
             if type == library.get("category") and library_key == library.get("guid"):
-                posters = library.get("posters")
+                posters = library.get("posters") or []
                 poster_urls = [f"{self._host}v/api/v1/sys/img{poster}" for poster in posters]
                 image_list = [self.get_nt_image_url(url) for url in poster_urls]
         return image_list
@@ -409,7 +404,7 @@ class FnOS(_IMediaClient):
         try:
             item = self._fnos.get_episode_info(itemid)
             return {"ProviderIds": {"Tmdb": "", "Imdb": item["imdb_id"]}}
-        except (InfrastructureError, NetworkError, MediaServerError):
+        except InfrastructureError, NetworkError, MediaServerError:
             raise
         except Exception as err:  # type: ignore[unreachable]
             ExceptionUtils.exception_traceback(err)
@@ -465,7 +460,7 @@ class FnOS(_IMediaClient):
                     "tvdbid": "",
                     "path": path,
                 }
-        except (InfrastructureError, NetworkError, MediaServerError):
+        except InfrastructureError, NetworkError, MediaServerError:
             raise
         except Exception as err:  # type: ignore[unreachable]
             ExceptionUtils.exception_traceback(err)
@@ -583,16 +578,57 @@ class FnOS(_IMediaClient):
                 break
         return ret_resume
 
+    @staticmethod
+    def _response_content_type(resp) -> str:
+        headers = getattr(resp, "headers", None) or {}
+        try:
+            value = headers.get("content-type") or headers.get("Content-Type") or ""
+        except Exception:
+            value = ""
+        return str(value).split(";", 1)[0].strip().lower()
+
+    @classmethod
+    def _is_auth_failure(cls, resp) -> bool:
+        if getattr(resp, "status_code", None) in (401, 403):
+            return True
+        if "json" not in cls._response_content_type(resp):
+            return False
+        try:
+            payload = resp.json()
+        except Exception:
+            return False
+        if not isinstance(payload, dict):
+            return False
+        code = payload.get("code")
+        message = str(payload.get("msg") or payload.get("message") or "").strip().lower()
+        return str(code) == "-2" or "auth failed" in message or "unauthorized" in message
+
     def download_image(self, url: str) -> bytes | None:
         if "/v/api/v1/sys/img/" not in url or not self._fnos:
             return None
-        cookie = self._fnos.get_auth_cookie()
-        if not cookie:
-            return None
         try:
+            cookie = self._fnos.get_auth_cookie()
+            if not cookie:
+                return None
             resp = self._fnos._http_client.get(url, cookies=cookie)
-            if resp.status_code == 200:
-                return resp.content
+            if self._is_auth_failure(resp):
+                log.info("[FnOS]图片鉴权失效，刷新凭据后重试")
+                refresher = getattr(self._fnos, "refresh_auth_cookie", None)
+                cookie = refresher() if callable(refresher) else None
+                if not cookie:
+                    return None
+                resp = self._fnos._http_client.get(url, cookies=cookie)
+            if getattr(resp, "status_code", None) != 200:
+                return None
+            if self._is_auth_failure(resp):
+                log.warn(f"[FnOS]图片下载鉴权失败 {url}")
+                return None
+            content_type = self._response_content_type(resp)
+            if not content_type.startswith("image/"):
+                log.warn(f"[FnOS]图片响应类型异常 {content_type or 'unknown'}: {url}")
+                return None
+            content = getattr(resp, "content", None)
+            return content if content else None
         except Exception as e:
             log.error(f"[FnOS]图片下载失败 {url}: {e!s}")
         return None

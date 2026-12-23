@@ -386,6 +386,10 @@ class ScrapeQueueService:
         if self._lifecycle is None:
             return
         try:
+            event_payload: dict[str, Any] = {}
+            if task is not None:
+                event_payload = {"queue": task.queue_name, "task_id": task.id}
+                event_payload.update(self._scrape_path_payload(task))
             self._lifecycle.record_media(
                 media,
                 stage=stage,
@@ -396,11 +400,32 @@ class ScrapeQueueService:
                 progress=progress,
                 retry_count=task.attempts if task else 0,
                 error=error,
-                payload={"queue": task.queue_name, "task_id": task.id} if task else {},
+                payload=event_payload,
                 event_key=event_key or (f"scrape:{task.id}:{event_type}:{task.attempts}" if task else None),
             )
         except Exception as exc:  # noqa: BLE001
             log.warn(f"[Lifecycle]记录刮削生命周期失败: {exc}")
+
+    @staticmethod
+    def _scrape_path_payload(task: Task | None) -> dict[str, Any]:
+        if task is None:
+            return {}
+        data = task.payload or {}
+        payload: dict[str, Any] = {}
+        finalize = data.get("finalize")
+        out_path = str(finalize.get("out_path") or "") if isinstance(finalize, dict) else ""
+        if out_path:
+            payload["path"] = out_path
+        elif data.get("path"):
+            payload["path"] = str(data["path"])
+        elif data.get("dir_path"):
+            payload["dir_path"] = str(data["dir_path"])
+            payload["file_name"] = str(data.get("file_name") or "")
+            payload["file_ext"] = str(data.get("file_ext") or "")
+        backend_id = str(data.get("backend_id") or "")
+        if backend_id:
+            payload["backend_id"] = backend_id
+        return payload
 
     def _resolve_backend(self, backend_id: str | None) -> StorageBackend | None:
         if not backend_id or backend_id == "local":

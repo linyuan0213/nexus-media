@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from typing import Any
 
@@ -22,10 +23,12 @@ class LifecycleActionService:
         repo: LifecycleRepository | None = None,
         projector: LifecycleProjector | None = None,
         downloader: Any | None = None,
+        media_file_service: Any | None = None,
     ):
         self._repo = repo or LifecycleRepository()
         self._projector = projector or LifecycleProjector(self._repo)
         self._downloader = downloader
+        self._media_file_service = media_file_service
 
     def _state(self, identity_id: str, season: int, episode: int) -> tuple[str, str]:
         current = self._repo.get_current(identity_id, season=season, episode=episode)
@@ -94,6 +97,28 @@ class LifecycleActionService:
             )
         log.info(f"[LifecycleAction]重试 identity={identity_id} task={new_task.id}")
         return {"action": "retry", "task_id": new_task.id, "queue": queue_name}
+
+    def rescrape(self, identity_id: str, season: int = 0, episode: int = 0) -> dict[str, Any]:
+        stage, _ = self._state(identity_id, season, episode)
+        allowed = {
+            LifecycleStage.SCRAPE_QUEUED.value,
+            LifecycleStage.SCRAPING.value,
+            LifecycleStage.SCRAPED.value,
+            LifecycleStage.IN_LIBRARY.value,
+        }
+        if stage not in allowed:
+            raise LifecycleActionError("当前状态不支持重新刮削")
+        if self._media_file_service is None:
+            raise LifecycleActionError("刮削服务不可用")
+        target = self._resolve_rescrape_target(identity_id, season, episode)
+        if target is None:
+            raise LifecycleActionError("未找到该条目的媒体文件路径，请从文件管理重新刮削")
+        path, backend_id = target
+        message = self._media_file_service.scrap_media_path(path=path, backend_id=backend_id)
+        if message.startswith("请"):
+            raise LifecycleActionError(message)
+        log.info(f"[LifecycleAction]重新刮削 identity={identity_id} path={path}")
+        return {"action": "rescrape", "backend_id": backend_id, "message": message}
 
     def pause(self, identity_id: str, season: int = 0, episode: int = 0) -> dict[str, Any]:
         stage, status = self._state(identity_id, season, episode)
@@ -278,6 +303,72 @@ class LifecycleActionService:
             message=message,
             event_key=f"{event_type}:{identity_id}:{uuid.uuid4().hex}",
         )
+
+    def _resolve_rescrape_target(self, identity_id: str, season: int, episode: int) -> tuple[str, str] | None:
+        target = self._repo.latest_media_file(identity_id, season=season, episode=episode)
+        if target:
+            return target
+        events = self._repo.list_events(identity_id, season=season, episode=episode, limit=500)
+        if not events and not season and not episode:
+            events = self._repo.list_events(identity_id, limit=500)
+        for event in reversed(events):
+            target = self._target_from_payload(self._payload(event))
+            if target:
+                return target
+        for event in reversed(events):
+            event_type = str(getattr(event, "EVENT_TYPE", "") or "")
+            if not any(marker in event_type for marker in ("scrape", "library.present")):
+                continue
+            payload = self._payload(event)
+            queue_name = str(payload.get("queue") or "").strip()
+            task_id = str(payload.get("task_id") or "").strip()
+            if not queue_name or not task_id:
+                continue
+            target = self._target_from_task(queue_name, task_id)
+            if target:
+                return target
+        return None
+
+    @staticmethod
+    def _target_from_payload(payload: dict[str, Any]) -> tuple[str, str] | None:
+        if not isinstance(payload, dict):
+            return None
+        backend_id = str(payload.get("backend_id") or "local")
+        finalize = payload.get("finalize")
+        if isinstance(finalize, dict):
+            out_path = str(finalize.get("out_path") or "").strip()
+            if out_path:
+                return out_path, backend_id
+        direct_path = str(payload.get("path") or "").strip()
+        if direct_path:
+            return direct_path, backend_id
+        dir_path = str(payload.get("dir_path") or "").strip()
+        if not dir_path:
+            return None
+        file_name = str(payload.get("file_name") or "").strip()
+        file_ext = str(payload.get("file_ext") or "").strip()
+        if file_name and file_ext and not os.path.splitext(file_name)[1]:
+            file_name = f"{file_name}{file_ext}"
+        path = os.path.join(dir_path, file_name) if file_name else dir_path
+        return path, backend_id
+
+    @staticmethod
+    def _target_from_task(queue_name: str, task_id: str) -> tuple[str, str] | None:
+        queue = None
+        try:
+            queue = create_task_queue(queue_name)
+            task = queue.get(task_id)
+            payload = getattr(task, "payload", None)
+            return LifecycleActionService._target_from_payload(payload) if isinstance(payload, dict) else None
+        except Exception as exc:  # noqa: BLE001
+            log.debug(f"[LifecycleAction]读取刮削任务失败 queue={queue_name} task={task_id}: {exc}")
+            return None
+        finally:
+            if queue is not None:
+                try:
+                    queue.close()
+                except Exception as exc:  # noqa: BLE001
+                    log.debug(f"[LifecycleAction]关闭刮削队列失败 queue={queue_name}: {exc}")
 
     def _latest_event(self, identity_id: str, season: int, episode: int):
         latest = self._repo.latest_event(identity_id, season=season, episode=episode)

@@ -208,7 +208,7 @@ class TestUnifiedMatching:
         return SubscribeMatcher()
 
     def test_same_tmdb_matches(self, matcher):
-        """同一 tmdb_id → id_match 命中"""
+        """无规范身份的旧订阅仍按 tmdb_id 兼容命中."""
         media_info = _make_media_info(ProviderMediaType.SERIES, "Ghost In The Shell", "2026", tmdb_id=255358)
         rss_tvs = {1: {"name": "攻壳机动队", "year": "2026", "season": "S01", "tmdbid": "255358", "fuzzy_match": False}}
         match_flag, match_msg, match_info = matcher.match(
@@ -216,6 +216,87 @@ class TestUnifiedMatching:
         )
         assert match_flag is True
         assert match_info["name"] == "攻壳机动队"
+
+    def test_subscription_identity_matches_resolved_media_identity(self, matcher):
+        """RSS 识别结果携带规范 identity_id 时直接命中订阅."""
+        media_info = _make_media_info(
+            ProviderMediaType.ANIME,
+            "被放逐的作弊赋予魔术师享受随心所欲的第二人生。",
+            "2026",
+            tmdb_id=313346,
+        )
+        media_info.identity_id = "01M5Z3XNFMAB7F6X1ASNVV5Z5B"
+        rss_tvs = {
+            40: {
+                "id": 40,
+                "name": "被放逐的作弊赋予魔术师享受随心所欲的第二人生。",
+                "year": "2026",
+                "season": "S01",
+                "tmdbid": "",
+                "identity_id": "01M5Z3XNFMAB7F6X1ASNVV5Z5B",
+                "anchor_provider": "tmdb",
+                "anchor_external_id": "313346",
+                "metadata_ref": "id:01M5Z3XNFMAB7F6X1ASNVV5Z5B",
+                "fuzzy_match": False,
+                "rss_sites": None,
+            }
+        }
+
+        match_flag, match_msg, match_info = matcher.match(
+            media_info, {}, rss_tvs, "M-Team", None, "", False, "", {}, False
+        )
+
+        assert match_flag is True
+        assert match_info["id"] == 40
+        assert any("匹配订阅成功" in msg for msg in match_msg)
+
+    def test_different_canonical_identity_rejected_even_with_same_tmdb(self, matcher):
+        """两侧都有规范身份时必须按 identity_id 判等，TMDB 不能覆盖冲突."""
+        media_info = _make_media_info(ProviderMediaType.ANIME, "Same Show", "2026", tmdb_id=313346)
+        media_info.identity_id = "DIFFERENT-IDENTITY"
+        rss_tvs = {
+            40: {
+                "id": 40,
+                "name": "同名订阅",
+                "year": "2026",
+                "season": "S01",
+                "tmdbid": "",
+                "identity_id": "01M5Z3XNFMAB7F6X1ASNVV5Z5B",
+                "anchor_provider": "tmdb",
+                "anchor_external_id": "313346",
+                "metadata_ref": "id:01M5Z3XNFMAB7F6X1ASNVV5Z5B",
+                "fuzzy_match": False,
+                "rss_sites": None,
+            }
+        }
+
+        match_flag, _, _ = matcher.match(media_info, {}, rss_tvs, "M-Team", None, "", False, "", {}, False)
+
+        assert match_flag is False
+
+    def test_tmdb_is_compatibility_fallback_when_media_identity_unresolved(self, matcher):
+        """仅当识别结果无法解析规范身份时，旧 tmdb 锚点才作为兼容回退."""
+        media_info = _make_media_info(ProviderMediaType.ANIME, "Same Show", "2026", tmdb_id=313346)
+        rss_tvs = {
+            40: {
+                "id": 40,
+                "name": "同名订阅",
+                "year": "2026",
+                "season": "S01",
+                "tmdbid": "",
+                "identity_id": "01M5Z3XNFMAB7F6X1ASNVV5Z5B",
+                "anchor_provider": "tmdb",
+                "anchor_external_id": "313346",
+                "metadata_ref": "id:01M5Z3XNFMAB7F6X1ASNVV5Z5B",
+                "fuzzy_match": False,
+                "rss_sites": None,
+            }
+        }
+
+        match_flag, _, match_info = matcher.match(media_info, {}, rss_tvs, "M-Team", None, "", False, "", {}, False)
+
+        assert match_flag is True
+        assert match_info["id"] == 40
 
     def test_different_tmdb_rejected(self, matcher):
         """不同 tmdb_id 且无 franchise 关系 → 拒绝"""
@@ -229,6 +310,172 @@ class TestUnifiedMatching:
         media_info = _make_media_info(ProviderMediaType.SERIES, "Ghost In The Shell SAC_2045", "2020", tmdb_id=62070)
         rss_tvs = {1: {"name": "攻壳机动队", "year": "2026", "season": "S01", "tmdbid": "255358", "fuzzy_match": False}}
         match_flag, _, _ = matcher.match(media_info, {}, rss_tvs, "test_site", None, "", False, "", {}, False)
+        assert match_flag is False
+
+
+class TestMultiSourceMatching:
+    """多源 RSS 匹配：订阅按自身 provider 的标题/别名匹配，不要求跨源身份关联."""
+
+    def test_douban_subscription_matches_media_by_own_alias(self, matcher):
+        media_info = _make_media_info(
+            ProviderMediaType.SERIES,
+            "The Laid-Off Cheat-Granting Mage Enjoys a Second Lease on Life",
+            "2026",
+            tmdb_id=313346,
+        )
+        media_info.identity_id = "TMDB-IDENTITY"
+        media_info.metadata_ref = "tmdb:313346"
+        title = "被放逐的作弊赋予魔术师享受随心所欲的第二人生。"
+        rss_tvs = {
+            40: {
+                "id": 40,
+                "name": title,
+                "year": "2026",
+                "season": "S01",
+                "tmdbid": "",
+                "identity_id": "DOUBAN-IDENTITY",
+                "anchor_provider": "douban",
+                "anchor_external_id": "36000001",
+                "metadata_ref": "id:DOUBAN-IDENTITY",
+                "aliases": ["The Laid-Off Cheat-Granting Mage Enjoys a Second Lease on Life"],
+                "fuzzy_match": False,
+                "rss_sites": None,
+                "content_profile": "anime",
+                "type": "anime",
+            }
+        }
+
+        match_flag, _, match_info = matcher.match(media_info, {}, rss_tvs, "M-Team", None, "", False, "", {}, False)
+
+        assert match_flag is True
+        assert match_info["id"] == 40
+        assert media_info.title == title
+
+    def test_bangumi_subscription_matches_parse_only_media(self, matcher):
+        media_info = _make_media_info(ProviderMediaType.SERIES, "药屋少女的呢喃", "2026")
+        rss_tvs = {
+            41: {
+                "id": 41,
+                "name": "药屋少女的呢喃",
+                "year": "2023",
+                "season": "S01",
+                "tmdbid": "",
+                "identity_id": "BANGUMI-IDENTITY",
+                "anchor_provider": "bangumi",
+                "anchor_external_id": "486347",
+                "metadata_ref": "id:BANGUMI-IDENTITY",
+                "aliases": [],
+                "fuzzy_match": False,
+                "rss_sites": None,
+                "content_profile": "anime",
+                "type": "anime",
+            }
+        }
+
+        match_flag, _, match_info = matcher.match(media_info, {}, rss_tvs, "M-Team", None, "", False, "", {}, False)
+
+        assert match_flag is True
+        assert match_info["id"] == 41
+
+    def test_tmdb_subscription_matches_parse_only_media_by_alias(self, matcher):
+        """TMDB 订阅同样不需要 RSS 阶段调用 TMDB，可按自身标题/别名匹配."""
+        media_info = _make_media_info(ProviderMediaType.SERIES, "The Show", "2026")
+        rss_tvs = {
+            43: {
+                "id": 43,
+                "name": "The Show",
+                "year": "2020",
+                "season": "S01",
+                "tmdbid": "313346",
+                "identity_id": "TMDB-IDENTITY",
+                "anchor_provider": "tmdb",
+                "anchor_external_id": "313346",
+                "metadata_ref": "id:TMDB-IDENTITY",
+                "aliases": [],
+                "fuzzy_match": False,
+                "rss_sites": None,
+            }
+        }
+
+        match_flag, _, match_info = matcher.match(media_info, {}, rss_tvs, "M-Team", None, "", False, "", {}, False)
+
+        assert match_flag is True
+        assert match_info["id"] == 43
+
+    def test_tmdb_subscription_matches_douban_identity_by_alias(self, matcher):
+        """TMDB 与其他来源平等：来源不同且无跨源关联时，也可按订阅自身别名匹配."""
+        media_info = _make_media_info(ProviderMediaType.SERIES, "The Show", "2026")
+        media_info.identity_id = "DOUBAN-IDENTITY"
+        media_info.metadata_ref = "douban:36000001"
+        rss_tvs = {
+            44: {
+                "id": 44,
+                "name": "The Show",
+                "year": "2026",
+                "season": "S01",
+                "tmdbid": "313346",
+                "identity_id": "TMDB-IDENTITY",
+                "anchor_provider": "tmdb",
+                "anchor_external_id": "313346",
+                "metadata_ref": "id:TMDB-IDENTITY",
+                "aliases": [],
+                "fuzzy_match": False,
+                "rss_sites": None,
+            }
+        }
+
+        match_flag, _, match_info = matcher.match(media_info, {}, rss_tvs, "M-Team", None, "", False, "", {}, False)
+
+        assert match_flag is True
+        assert match_info["id"] == 44
+
+    def test_short_media_title_does_not_match_longer_subscription_alias(self, matcher):
+        """短标题不能被长订阅名的包含关系误命中."""
+        media_info = _make_media_info(ProviderMediaType.SERIES, "The", "2026")
+        rss_tvs = {
+            45: {
+                "id": 45,
+                "name": "The Office",
+                "year": "2026",
+                "season": "S01",
+                "tmdbid": "",
+                "identity_id": "BANGUMI-OFFICE",
+                "anchor_provider": "bangumi",
+                "anchor_external_id": "1",
+                "metadata_ref": "id:BANGUMI-OFFICE",
+                "aliases": ["The Office"],
+                "fuzzy_match": False,
+                "rss_sites": None,
+            }
+        }
+
+        match_flag, _, _ = matcher.match(media_info, {}, rss_tvs, "M-Team", None, "", False, "", {}, False)
+
+        assert match_flag is False
+
+    def test_same_provider_different_refs_rejected_despite_same_title(self, matcher):
+        media_info = _make_media_info(ProviderMediaType.SERIES, "Same Show", "2026", tmdb_id=999)
+        media_info.identity_id = "TMDB-IDENTITY-B"
+        media_info.metadata_ref = "tmdb:999"
+        rss_tvs = {
+            42: {
+                "id": 42,
+                "name": "Same Show",
+                "year": "2026",
+                "season": "S01",
+                "tmdbid": "",
+                "identity_id": "TMDB-IDENTITY-A",
+                "anchor_provider": "tmdb",
+                "anchor_external_id": "111",
+                "metadata_ref": "id:TMDB-IDENTITY-A",
+                "aliases": ["Same Show"],
+                "fuzzy_match": False,
+                "rss_sites": None,
+            }
+        }
+
+        match_flag, _, _ = matcher.match(media_info, {}, rss_tvs, "M-Team", None, "", False, "", {}, False)
+
         assert match_flag is False
 
 
@@ -312,6 +559,26 @@ class TestMultiUserFanout:
         match_flag, _, match_info = self._match(matcher, media_info, rss_tvs)
         assert match_flag is True
         assert match_info.get("sibling_rssids") is None
+
+    def test_new_and_legacy_subscription_with_same_provider_ref_share_download(self, matcher):
+        """新订阅与同 provider ref 的旧订阅仍应共享一次下载."""
+        media_info = _make_media_info(ProviderMediaType.SERIES, "进击的巨人", "2013", tmdb_id=12345)
+        rss_tvs = {
+            1: self._tv_sub(
+                1,
+                1,
+                identity_id="SUB-IDENTITY",
+                anchor_provider="tmdb",
+                anchor_external_id="12345",
+                metadata_ref="id:SUB-IDENTITY",
+            ),
+            2: self._tv_sub(2, 2, tmdbid="12345"),
+        }
+
+        match_flag, _, match_info = self._match(matcher, media_info, rss_tvs)
+
+        assert match_flag is True
+        assert match_info.get("sibling_rssids") == [2]
 
 
 class TestSubscribeProviderMediaTypePropagation:

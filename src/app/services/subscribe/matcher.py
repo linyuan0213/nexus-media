@@ -1,8 +1,11 @@
 """Subscribe matcher — 判断种子是否命中用户订阅清单."""
 
+import re
+from typing import Any
+
 import log
 from app.db.repositories.config_repo_adapter import FilterGroupRepositoryAdapter, FilterRuleRepositoryAdapter
-from app.domain.media_ref import canonical_metadata_ref, normalize_identity_key
+from app.domain.media_ref import normalize_identity_key
 from app.domain.media_types import ProviderMediaType
 from app.indexer.core.filter_engine import IndexerFilterEngine
 from app.sites.site_cache import SiteCache
@@ -15,7 +18,7 @@ class SubscribeMatcher:
 
     匹配流程：
     1. 根据媒体类型（电影/电视剧）选择对应的订阅清单
-    2. 按 tmdbid / 名称 / 年份 / 季号 做精确/模糊匹配
+    2. 优先按规范 identity_id 匹配，旧 tmdbid / 锚点仅作兼容回退
     3. 匹配成功后应用过滤规则（质量/分辨率/制作组/包含排除等）
     """
 
@@ -24,49 +27,196 @@ class SubscribeMatcher:
         self._site_cache = site_cache
         self._site_conf = site_conf or SiteConf(site_engine=None)
 
-    @classmethod
-    def _match_identity(cls, media_info, rss_info) -> bool:
-        """按统一引用判等；metadata_ref/identity_id/anchor/tmdb 都可作为同一身份的别名."""
-        target_refs: list[str] = []
-        metadata_ref = str(rss_info.get("metadata_ref") or "").strip()
-        if metadata_ref:
-            target_refs.append(metadata_ref)
+    @staticmethod
+    def _subscription_identity_id(rss_info: dict[str, Any]) -> str:
         identity_id = str(rss_info.get("identity_id") or "").strip()
         if identity_id:
-            target_refs.append(f"id:{identity_id}")
+            return identity_id
+        metadata_ref = str(rss_info.get("metadata_ref") or "").strip()
+        if metadata_ref.startswith("id:"):
+            return metadata_ref[3:].strip()
+        return ""
+
+    @staticmethod
+    def _media_identity_id(media_info: Any) -> str:
+        identity_id = str(getattr(media_info, "identity_id", "") or "").strip()
+        if identity_id and identity_id != "preview" and not identity_id.startswith("local:"):
+            return identity_id
+        metadata_ref = str(getattr(media_info, "metadata_ref", "") or "").strip()
+        if metadata_ref.startswith("id:"):
+            return metadata_ref[3:].strip()
+        return ""
+
+    @staticmethod
+    def _split_subscription_names(rss_info: dict[str, Any]) -> list[str]:
+        raw_values: list[Any] = [rss_info.get("name"), rss_info.get("series_title"), rss_info.get("keyword")]
+        aliases = rss_info.get("aliases")
+        if isinstance(aliases, str):
+            raw_values.append(aliases)
+        elif isinstance(aliases, (list, tuple, set)):
+            raw_values.extend(aliases)
+        names: list[str] = []
+        for raw in raw_values:
+            text = str(raw or "").strip()
+            if not text:
+                continue
+            names.append(text)
+            names.extend(part.strip() for part in re.split(r"[/|,，、;；]+", text) if part.strip())
+        return names
+
+    @staticmethod
+    def _media_names(media_info: Any) -> list[str]:
+        values = [
+            getattr(media_info, "title", ""),
+            getattr(media_info, "original_title", ""),
+            getattr(media_info, "cn_name", ""),
+            getattr(media_info, "en_name", ""),
+            getattr(media_info, "rev_string", ""),
+            getattr(media_info, "org_string", ""),
+        ]
+        aliases = getattr(media_info, "aliases", [])
+        if isinstance(aliases, str):
+            values.append(aliases)
+        elif isinstance(aliases, (list, tuple, set)):
+            values.extend(aliases)
+        return [str(value).strip() for value in values if str(value or "").strip()]
+
+    @staticmethod
+    def _normalize_name(value: Any) -> str:
+        return StringUtils.handler_special_chars(str(value or "")).upper().strip()
+
+    @staticmethod
+    def _year_number(value: Any) -> int | None:
+        text = str(value or "").strip()
+        return int(text[:4]) if len(text) >= 4 and text[:4].isdigit() else None
+
+    @classmethod
+    def _match_source_aliases(cls, media_info: Any, rss_info: dict[str, Any]) -> bool:
+        """按订阅自身 provider 的标题/别名匹配，不要求跨来源关联."""
+        if getattr(media_info, "type", None) == ProviderMediaType.MOVIE:
+            sub_year = cls._year_number(rss_info.get("year"))
+            media_year = cls._year_number(getattr(media_info, "year", ""))
+            if sub_year and media_year and abs(sub_year - media_year) > 1:
+                return False
+        sub_names = {cls._normalize_name(name) for name in cls._split_subscription_names(rss_info)}
+        media_names = {cls._normalize_name(name) for name in cls._media_names(media_info)}
+        sub_names.discard("")
+        media_names.discard("")
+        for sub_name in sub_names:
+            if len(sub_name) < 2:
+                continue
+            for media_name in media_names:
+                if sub_name == media_name:
+                    return True
+                if len(sub_name) >= 4 and len(media_name) >= 4 and (sub_name in media_name or media_name in sub_name):
+                    return True
+        return False
+
+    @staticmethod
+    def _provider_groups(refs: set[str]) -> dict[str, set[str]]:
+        groups: dict[str, set[str]] = {}
+        for ref in refs:
+            text = str(ref or "").strip()
+            if not text or text.startswith("id:") or ":" not in text:
+                continue
+            provider, external = text.split(":", 1)
+            provider = provider.strip().lower()
+            external = external.strip()
+            if provider and external:
+                groups.setdefault(provider, set()).add(external)
+        return groups
+
+    @classmethod
+    def _has_provider_conflict(cls, target_refs: set[str], media_refs: set[str]) -> bool:
+        target_groups = cls._provider_groups(target_refs)
+        media_groups = cls._provider_groups(media_refs)
+        for provider in target_groups.keys() & media_groups.keys():
+            if target_groups[provider].isdisjoint(media_groups[provider]):
+                return True
+        return False
+
+    @staticmethod
+    def _rss_legacy_refs(rss_info: dict[str, Any]) -> set[str]:
+        refs: set[str] = set()
+        metadata_ref = str(rss_info.get("metadata_ref") or "").strip()
+        if metadata_ref and not metadata_ref.startswith("id:"):
+            refs.add(normalize_identity_key(metadata_ref))
         provider = str(rss_info.get("anchor_provider") or "").strip()
         external = str(rss_info.get("anchor_external_id") or "").strip()
         if provider and external:
-            target_refs.append(f"{provider}:{external}")
+            refs.add(normalize_identity_key(f"{provider}:{external}"))
         tmdbid = str(rss_info.get("tmdbid") or "").strip()
-        if tmdbid.isdigit():
-            target_refs.append(f"tmdb:{tmdbid}")
-        media_ref = canonical_metadata_ref(media_info)
-        if not media_ref or not target_refs:
-            return False
-        media_key = normalize_identity_key(media_ref)
-        return any(media_key == normalize_identity_key(ref) for ref in target_refs)
+        if tmdbid.isdigit() and int(tmdbid) > 0:
+            refs.add(f"tmdb:{tmdbid}")
+        refs.discard("")
+        return refs
 
-    def _match_tmdb(self, media_info, rss_info) -> bool:
-        """统一身份匹配；metadata_ref/identity_id 优先，标题只作无身份回退。"""
-        target_ref = str(rss_info.get("metadata_ref") or "").strip()
-        if not target_ref:
-            provider = str(rss_info.get("anchor_provider") or "").strip()
-            external = str(rss_info.get("anchor_external_id") or "").strip()
-            if provider and external:
-                target_ref = f"{provider}:{external}"
-            elif str(rss_info.get("tmdbid") or "").strip().isdigit():
-                target_ref = f"tmdb:{rss_info['tmdbid']}"
-        media_ref = canonical_metadata_ref(media_info)
-        if media_ref and target_ref:
-            matched = normalize_identity_key(media_ref) == normalize_identity_key(target_ref)
-            if not matched:
-                log.debug(f"[SubscribeMatcher]{rss_info.get('name')} 身份不匹配: {media_ref} != {target_ref}")
+    @staticmethod
+    def _media_legacy_refs(media_info: Any) -> set[str]:
+        refs: set[str] = set()
+        metadata_ref = str(getattr(media_info, "metadata_ref", "") or "").strip()
+        if metadata_ref and not metadata_ref.startswith("id:"):
+            refs.add(normalize_identity_key(metadata_ref))
+        provider = str(getattr(media_info, "anchor_provider", "") or "").strip()
+        external = str(getattr(media_info, "anchor_external_id", "") or "").strip()
+        if provider and external:
+            refs.add(normalize_identity_key(f"{provider}:{external}"))
+        for attr_name, provider_key in (("tmdb_id", "tmdb"), ("douban_id", "douban"), ("bangumi_id", "bangumi")):
+            value = str(getattr(media_info, attr_name, "") or "").strip()
+            if value.isdigit() and int(value) > 0:
+                refs.add(f"{provider_key}:{value}")
+        refs.discard("")
+        return refs
+
+    def _match_identity(self, media_info, rss_info) -> bool:
+        """规范身份优先；跨来源用订阅自身标题/别名匹配，同来源冲突严格拒绝."""
+        subscription_identity_id = self._subscription_identity_id(rss_info)
+        media_identity_id = self._media_identity_id(media_info)
+        target_refs = self._rss_legacy_refs(rss_info)
+        media_refs = self._media_legacy_refs(media_info)
+
+        if subscription_identity_id and media_identity_id:
+            if subscription_identity_id == media_identity_id:
+                return True
+            target_groups = self._provider_groups(target_refs)
+            media_groups = self._provider_groups(media_refs)
+            if (target_refs & media_refs) or self._has_provider_conflict(target_refs, media_refs):
+                log.debug(
+                    f"[SubscribeMatcher]{rss_info.get('name')} 规范身份与引用冲突: "
+                    f"{subscription_identity_id} != {media_identity_id}"
+                )
+                return False
+            if not target_groups or not media_groups:
+                log.debug(
+                    f"[SubscribeMatcher]{rss_info.get('name')} 规范身份不同且缺少跨源引用依据: "
+                    f"{subscription_identity_id} != {media_identity_id}"
+                )
+                return False
+            matched = self._match_source_aliases(media_info, rss_info)
+            if matched:
+                log.debug(
+                    f"[SubscribeMatcher]{rss_info.get('name')} 跨源标题匹配: "
+                    f"{subscription_identity_id} != {media_identity_id}"
+                )
             return matched
-        # 识别层没有产出任何统一身份（例如 TMDB/内容库查询失败）时，
-        # 才允许标题+年份回退；有身份但不同则必须拒绝，避免跨作品误配。
+
+        if target_refs and media_refs:
+            if target_refs & media_refs:
+                return True
+            if self._has_provider_conflict(target_refs, media_refs):
+                log.debug(
+                    f"[SubscribeMatcher]{rss_info.get('name')} 同源兼容身份不匹配: "
+                    f"{sorted(media_refs)} ∩ {sorted(target_refs)} = ∅"
+                )
+                return False
+
+        if self._match_source_aliases(media_info, rss_info):
+            log.debug(f"[SubscribeMatcher]{rss_info.get('name')} 按订阅元数据别名匹配")
+            return True
+
+        # 识别层没有产出任何身份时，才允许按标题回退。
         name = str(rss_info.get("name") or "")
-        if name and self._fuzzy_name_match(name, media_info):
+        if not subscription_identity_id and not media_identity_id and name and self._fuzzy_name_match(name, media_info):
             log.debug(f"[SubscribeMatcher]{name} 无统一身份，按标题回退匹配")
             return True
         return False
@@ -150,11 +300,13 @@ class SubscribeMatcher:
 
                 if not fuzzy_match:
                     if (
-                        rss_info.get("metadata_ref")
+                        rss_info.get("identity_id")
+                        or rss_info.get("metadata_ref")
                         or rss_info.get("anchor_provider")
+                        or rss_info.get("aliases")
                         or (tmdbid and not str(tmdbid).startswith("DB:"))
                     ):
-                        if not self._match_tmdb(media_info, rss_info):
+                        if not self._match_identity(media_info, rss_info):
                             continue
                     else:
                         if year and str(media_info.year) not in [str(year), str(int(year) + 1), str(int(year) - 1)]:
@@ -164,7 +316,9 @@ class SubscribeMatcher:
                 else:
                     if year and str(year) != str(media_info.year):
                         continue
-                    if not self._fuzzy_name_match(name, media_info):
+                    if not (
+                        self._fuzzy_name_match(name, media_info) or self._match_source_aliases(media_info, rss_info)
+                    ):
                         continue
 
                 candidates.append(rss_info)
@@ -183,11 +337,13 @@ class SubscribeMatcher:
 
                 if not fuzzy_match:
                     if (
-                        rss_info.get("metadata_ref")
+                        rss_info.get("identity_id")
+                        or rss_info.get("metadata_ref")
                         or rss_info.get("anchor_provider")
+                        or rss_info.get("aliases")
                         or (tmdbid and not str(tmdbid).startswith("DB:"))
                     ):
-                        if not self._match_tmdb(media_info, rss_info):
+                        if not self._match_identity(media_info, rss_info):
                             continue
                     else:
                         if year and str(year) != str(media_info.year):
@@ -201,7 +357,9 @@ class SubscribeMatcher:
                         continue
                     if year and str(year) != str(media_info.year):
                         continue
-                    if not self._fuzzy_name_match(name, media_info):
+                    if not (
+                        self._fuzzy_name_match(name, media_info) or self._match_source_aliases(media_info, rss_info)
+                    ):
                         continue
 
                 candidates.append(rss_info)
@@ -210,16 +368,35 @@ class SubscribeMatcher:
         if candidates:
             match_flag = True
             match_rss_info = candidates[0]
-            # 种子未识别时不覆盖 TMDB，避免衍生作品被错标
+            # 命中后以订阅所选来源的元数据为准，并兼容回填旧 ID 字段
             rss_info = match_rss_info
+            subscription_identity_id = self._subscription_identity_id(rss_info)
+            media_identity_id = self._media_identity_id(media_info)
+            cross_source_match = (
+                bool(subscription_identity_id and media_identity_id and subscription_identity_id != media_identity_id)
+                or not media_identity_id
+            )
+            if cross_source_match:
+                if rss_info.get("name"):
+                    media_info.title = str(rss_info["name"])
+                if rss_info.get("year"):
+                    media_info.year = str(rss_info["year"])
+                if rss_info.get("content_profile"):
+                    media_info.content_profile = str(rss_info["content_profile"])
+            source_provider = str(rss_info.get("anchor_provider") or "").strip().lower()
+            source_external = str(rss_info.get("anchor_external_id") or "").strip()
+            if not (source_provider and source_external):
+                metadata_ref = str(rss_info.get("metadata_ref") or "").strip()
+                if ":" in metadata_ref and not metadata_ref.startswith("id:"):
+                    source_provider, source_external = metadata_ref.split(":", 1)
+            if not source_provider and str(rss_info.get("tmdbid") or "").strip().isdigit():
+                source_provider = "tmdb"
+                source_external = str(rss_info["tmdbid"])
+            if source_provider == "tmdb" and source_external.isdigit():
+                media_info.tmdb_id = int(source_external)
+            elif source_provider == "douban" and source_external.isdigit():
+                media_info.douban_id = int(source_external)
             if media_info.type != ProviderMediaType.MOVIE:
-                if (
-                    rss_info.get("tmdbid")
-                    and str(rss_info["tmdbid"]).isdigit()
-                    and media_info.tmdb_id
-                    and int(rss_info["tmdbid"]) == media_info.tmdb_id
-                ):
-                    media_info.tmdb_id = int(rss_info["tmdbid"])
                 sub_type = ProviderMediaType.from_value(rss_info.get("type") or "")
                 # 订阅声明动漫时以动漫为准；已识别为动漫不因订阅属于电视剧表而降级
                 if sub_type != ProviderMediaType.UNKNOWN and not (
@@ -232,10 +409,24 @@ class SubscribeMatcher:
             # 仅联动过滤要求一致（质量/规则签名相同）且未开洗版的兄弟订阅，
             # 避免高要求用户（如要 4K）被低清共享副本错误满足。
             primary_sig = self._filter_signature(match_rss_info)
+            primary_refs = self._rss_legacy_refs(match_rss_info)
+
+            def _can_share_download(candidate: dict) -> bool:
+                candidate_identity = self._subscription_identity_id(candidate)
+                if subscription_identity_id and candidate_identity:
+                    return candidate_identity == subscription_identity_id
+                candidate_refs = self._rss_legacy_refs(candidate)
+                if primary_refs or candidate_refs:
+                    return bool(primary_refs & candidate_refs)
+                return not (subscription_identity_id or candidate_identity)
+
             sibling_ids = [
                 c.get("id")
                 for c in candidates[1:]
-                if c.get("id") and not c.get("over_edition") and self._filter_signature(c) == primary_sig
+                if c.get("id")
+                and not c.get("over_edition")
+                and self._filter_signature(c) == primary_sig
+                and _can_share_download(c)
             ]
             if sibling_ids:
                 match_rss_info = dict(match_rss_info)

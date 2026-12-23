@@ -37,6 +37,7 @@ from app.infrastructure.image_proxy import (
 )
 from app.infrastructure.image_proxy.referer_registry import image_referer_registry
 from app.sites.engine import SiteEngine
+from app.utils.config_tools import get_proxies
 from app.utils.json_utils import JsonUtils
 
 router = APIRouter()
@@ -111,14 +112,35 @@ def _is_blocked_ip(ip: str) -> bool:
     )
 
 
+def _has_http_proxy() -> bool:
+    """图片下载是否将统一经 HTTP 代理转发（此时由代理端解析 DNS）."""
+    try:
+        proxies = get_proxies() or {}
+    except Exception as exc:  # noqa: BLE001 - 代理配置读取失败按直连处理
+        log.debug(f"[Img]读取代理配置失败: {exc}")
+        return False
+    return bool(isinstance(proxies, dict) and proxies.get("http"))
+
+
 def _guard_image_url(url: str) -> None:
-    """SSRF 防护：仅允许 http(s)，且目标主机不得解析到内网/保留地址。"""
+    """SSRF 防护：仅允许 http(s)，直连时目标主机不得解析到内网/保留地址。"""
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise NexusError("非法图片地址", errcode=ErrorCode.IMAGE_FETCH_FAILED, http_status=400)
     host = (parsed.hostname or "").strip().strip("[]")
-    if not host or host.lower() == "localhost":
+    if not host or host.lower().rstrip(".") == "localhost":
         raise NexusError("不允许访问的图片地址", errcode=ErrorCode.IMAGE_FETCH_FAILED, http_status=400)
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        addr = None
+    if addr is not None:
+        if _is_blocked_ip(str(addr)):
+            raise NexusError("不允许访问的图片地址", errcode=ErrorCode.IMAGE_FETCH_FAILED, http_status=400)
+        return
+    # 经 HTTP 代理转发时 DNS 由代理端解析；fake-ip（198.18.0.0/15）不应被本地误杀。
+    if _has_http_proxy():
+        return
     try:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror as e:
@@ -373,11 +395,11 @@ async def proxy_poster(url: str, mode: str = "face"):
 async def proxy_library_image(request: Request, img_url: str, server_id: int | None = None):
     """代理媒体库内网图片"""
     decoded_url = urllib.parse.unquote(img_url)
-    # 重新附加查询参数（如 Plex 的 X-Plex-Token）
-    if request.query_params:
+    # 重新附加上游查询参数；server_id 仅供代理选择实例，不能透传
+    upstream_query = [(key, value) for key, value in request.query_params.multi_items() if key != "server_id"]
+    if upstream_query:
         separator = "&" if "?" in decoded_url else "?"
-        query_string = str(request.query_params)
-        decoded_url += separator + query_string
+        decoded_url += separator + urllib.parse.urlencode(upstream_query)
     cache_path = get_cache_path("library", decoded_url)
     if "/v/api/v1/sys/img/" in decoded_url:
         ms = request.app.state.context.media_server

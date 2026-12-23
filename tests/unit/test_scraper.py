@@ -11,6 +11,7 @@ from app.media.models import MediaInfo
 from app.media.scraper import Scraper
 from app.media.scraper.chinese_credits import ChineseCredits
 from app.media.scraper.image_downloader import ImageDownloader
+from app.media.scraper.media_library import MediaLibrary
 
 
 class TestImageDownloaderExtension:
@@ -248,6 +249,34 @@ class TestMediaLibrary:
             assert result is None
         finally:
             os.unlink(nfo_path)
+
+    def test_get_library_files_filters_non_media_single_file(self, tmp_path):
+        media_file = tmp_path / "episode.mkv"
+        subtitle_file = tmp_path / "episode.ass"
+        media_file.write_bytes(b"video")
+        subtitle_file.write_text("subtitle", encoding="utf-8")
+
+        assert list(MediaLibrary.get_library_files(str(media_file))) == [str(media_file)]
+        assert list(MediaLibrary.get_library_files(str(subtitle_file))) == []
+        assert list(MediaLibrary.get_library_files(str(tmp_path))) == [str(media_file)]
+
+    def test_get_library_files_remote_filters_single_non_media_file(self):
+        backend = MagicMock()
+        backend.stat.return_value = SimpleNamespace(size=0, mtime=0.0, is_dir=False)
+        backend.exists.return_value = True
+
+        assert list(MediaLibrary.get_library_files("/remote/episode.mkv", backend=backend)) == ["/remote/episode.mkv"]
+        assert list(MediaLibrary.get_library_files("/remote/episode.ass", backend=backend)) == []
+
+    def test_get_library_files_remote_filters_directory_contents(self):
+        backend = MagicMock()
+        backend.stat.return_value = SimpleNamespace(is_dir=True)
+        backend.list_dir.return_value = [
+            SimpleNamespace(path="/remote/episode.mkv", is_dir=False),
+            SimpleNamespace(path="/remote/episode.ass", is_dir=False),
+        ]
+
+        assert list(MediaLibrary.get_library_files("/remote", backend=backend)) == ["/remote/episode.mkv"]
 
     def test_get_tmdbid_from_nfo_tmdbid_element(self):
         from app.media.scraper.media_library import MediaLibrary

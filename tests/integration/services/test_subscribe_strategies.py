@@ -8,6 +8,7 @@ from app.domain.entities.rss import SubscribeState
 from app.domain.media_types import ProviderMediaType
 from app.media.models import MediaInfo
 from app.services.subscribe.coordinator import DownloadCoordinator
+from app.services.subscribe.matcher import SubscribeMatcher
 from app.services.subscribe.search_engine import SubscribeSearchEngine
 from app.services.subscribe.strategies.indexer_search import IndexerSearchStrategy
 from app.services.subscribe.strategies.queue_search import QueueSearchStrategy
@@ -280,6 +281,93 @@ class TestRssFeedStrategy:
         strategy.run = lambda: strategy._do_rss_poll()  # type: ignore[method-assign]
         strategy._do_rss_poll()
 
+    def test_rss_poll_matches_bangumi_subscription_without_provider_lookup(self):
+        strategy = RssFeedStrategy(
+            media=MagicMock(),
+            downloader=MagicMock(),
+            sites=MagicMock(),
+            siteconf=MagicMock(),
+            download_repo=MagicMock(),
+            rss_repo=MagicMock(),
+            rsshelper=MagicMock(),
+            subscribe=MagicMock(),
+            matcher=SubscribeMatcher(),
+            message=MagicMock(),
+            coordinator=None,
+        )
+        strategy_any = cast(Any, strategy)
+        strategy_any._download_matched_torrents = MagicMock()
+        strategy_any.sites.get_sites.return_value = [{"id": 1, "name": "site1", "rssurl": "http://rss", "pri": "1"}]
+        strategy_any.sites.check_ratelimit.return_value = False
+        strategy_any.subscribe.get_subscribe_movies.return_value = {}
+        strategy_any.subscribe.get_subscribe_tvs.return_value = {
+            1: {
+                "id": 1,
+                "user_id": None,
+                "name": "药屋少女的呢喃",
+                "year": "2023",
+                "season": "S01",
+                "tmdbid": "",
+                "identity_id": "BANGUMI-IDENTITY",
+                "anchor_provider": "bangumi",
+                "anchor_external_id": "486347",
+                "metadata_ref": "id:BANGUMI-IDENTITY",
+                "aliases": ["The Apothecary Diaries"],
+                "fuzzy_match": False,
+                "rss_sites": ["site1"],
+                "over_edition": 0,
+                "filter_restype": None,
+                "filter_pix": None,
+                "filter_team": None,
+                "filter_rule": None,
+                "filter_include": None,
+                "filter_exclude": None,
+                "filter_free": False,
+                "save_path": None,
+                "download_setting": None,
+                "content_profile": "anime",
+                "provider": "bangumi",
+                "type": "anime",
+                "series_key": None,
+            }
+        }
+        article = {
+            "title": "The Apothecary Diaries S01E12 2026 1080p WEB-DL",
+            "description": "药屋少女的呢喃 第12集",
+            "enclosure": "http://site/a.torrent",
+            "link": "http://site/page",
+            "size": 2 * 1024**3,
+        }
+        strategy_any.rsshelper.parse_rssxml.return_value = [article]
+        strategy_any.rsshelper.is_rssd_by_enclosure.return_value = False
+        parsed = MediaInfo(
+            type=ProviderMediaType.SERIES,
+            cn_name="药屋少女的呢喃",
+            en_name="The Apothecary Diaries",
+            year="2026",
+            begin_season=1,
+            begin_episode=12,
+            rev_string=article["title"],
+            subtitle=article["description"],
+        )
+        parsed.org_string = article["title"]
+        strategy_any.media.parse_batch.return_value = [parsed]
+        strategy_any.download_repo.is_completed_by_identity.return_value = False
+        strategy_any.downloader.check_exists_medias.return_value = (False, {}, None)
+        strategy_any.subscribe.get_subscribe_tv_episodes.return_value = [12]
+
+        strategy._do_rss_poll()
+
+        strategy_any.media.parse_batch.assert_called_once_with([{"idx": 0, "title": article["title"]}])
+        strategy_any._download_matched_torrents.assert_called_once()
+        items = strategy_any._download_matched_torrents.call_args.kwargs["rss_download_torrents"]
+        assert len(items) == 1
+        assert items[0].identity_id == "BANGUMI-IDENTITY"
+        assert items[0].anchor_provider == "bangumi"
+        assert items[0].anchor_external_id == "486347"
+        assert items[0].rssid == 1
+        assert items[0].title == "药屋少女的呢喃"
+
     def test_download_matched_torrents_empty(self):
         strategy = self._make_strategy()
         strategy._download_matched_torrents([], {})
@@ -508,7 +596,7 @@ class TestRssFeedStrategy:
             1: {"name": "Example", "rss_sites": ["custom_rss:3"], "user_id": 7}
         }
         strategy_any.subscribe.get_subscribe_tvs.return_value = {}
-        strategy_any.media.identify_batch.return_value = [None]
+        strategy_any.media.parse_batch.return_value = [None]
 
         strategy._do_rss_poll()
 

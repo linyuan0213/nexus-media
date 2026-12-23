@@ -2,14 +2,20 @@
 
 from typing import Any
 
+import log
 from app.utils.json_utils import JsonUtils
 
 
-def parse_rss_desc(desc):
-    """解析订阅的JSON字段"""
-    if not desc:
+def parse_rss_desc(desc: Any) -> dict[str, Any]:
+    """解析订阅 JSON 字段；历史纯文本或损坏数据回退为空字典."""
+    if not desc or not isinstance(desc, (str, bytes)):
         return {}
-    return JsonUtils.loads(desc) or {}
+    try:
+        value = JsonUtils.loads(desc)
+    except (ValueError, TypeError) as exc:
+        log.debug(f"[Subscribe]忽略无法解析的 JSON 字段: {exc}")
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def gen_rss_note(media: Any) -> str:

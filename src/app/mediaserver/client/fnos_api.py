@@ -95,6 +95,12 @@ class FnOSClient(metaclass=Singleton):
             return {"Trim-MC-token": token}
         return None
 
+    def refresh_auth_cookie(self) -> dict | None:
+        """强制丢弃旧 token 并重新登录，返回新的鉴权 cookie."""
+        self._token = None
+        self._token_expiry = None
+        return self.get_auth_cookie()
+
     def _is_token_expired(self):
         """检查token是否过期"""
         if not self._token:
