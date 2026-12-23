@@ -94,6 +94,34 @@ class MediaService:
                 return self._llm_parser
         return RegexParser()
 
+    def _attach_provider_identity(self, info: MediaInfo, *, provider: str, external_id: str | int | None) -> None:
+        """识别结果保留 provider ref，并补齐已存在的规范 identity_id."""
+        provider_key = str(provider or "").strip().lower()
+        external_key = str(external_id or "").strip()
+        if not provider_key or not external_key:
+            return
+        if provider_key == "tmdb" and (not external_key.isdigit() or int(external_key) <= 0):
+            return
+        info.metadata_ref = f"{provider_key}:{external_key}"
+        if not info.provider:
+            info.provider = provider_key
+        existing_identity = str(getattr(info, "identity_id", "") or "").strip()
+        if existing_identity and existing_identity != "preview" and not existing_identity.startswith("local:"):
+            return
+        gateway = getattr(self, "_metadata_gateway", None)
+        if gateway is None:
+            return
+        lookup = getattr(gateway, "find_identity_id", None)
+        if not callable(lookup):
+            return
+        try:
+            identity_id = lookup(provider_key, external_key, media_type=getattr(info, "type", None))
+        except Exception as exc:  # noqa: BLE001 - 身份查询失败不阻断识别
+            log.debug(f"[MediaService]解析规范身份失败 {provider_key}:{external_key}: {exc}")
+            return
+        if isinstance(identity_id, str) and identity_id.strip():
+            info.identity_id = identity_id.strip()
+
     def _post_process(self, parsed, title: str, subtitle: str = "") -> ParserResult | None:
         """解析后处理（所有识别入口共用）：集名粘连修复 / 中文名补充 / 末尾年份提取。
 
@@ -306,8 +334,12 @@ class MediaService:
                         "cn_name",
                         "en_name",
                         "type",
+                        "identity_id",
+                        "provider",
+                        "metadata_ref",
                     ):
                         setattr(info, _field, getattr(cached, _field))
+                    self._attach_provider_identity(info, provider="tmdb", external_id=info.tmdb_id)
                     self.enrich_en_name(info)
                     return info
                 log.debug(
@@ -486,6 +518,9 @@ class MediaService:
                 # 根据 genre_ids 更新类型（动漫 vs 电视剧）
                 info.set_provider_data(full_info)
 
+        if info.tmdb_id:
+            self._attach_provider_identity(info, provider="tmdb", external_id=info.tmdb_id)
+
         # 6.1 获取英文 / 中文标题用于匹配
         if info.tmdb_id:
             try:
@@ -532,8 +567,12 @@ class MediaService:
         """兼容旧接口 — 内部调用 identify"""
         return self.identify(title, subtitle or "", mtype, strict, cache, language, chinese, append_to_response)
 
-    def identify_batch(self, items: list[dict], language: str | None = None) -> list:
-        """批量识别 — Parser batch + 去重后并发 Lookup"""
+    def parse_batch(self, items: list[dict], language: str | None = None) -> list:
+        """批量解析标题/年份/季集，不调用任何外部 provider."""
+        return self.identify_batch(items, language=language, lookup=False)
+
+    def identify_batch(self, items: list[dict], language: str | None = None, *, lookup: bool = True) -> list:
+        """批量识别 — Parser batch + 去重后并发 Lookup；lookup=False 仅解析不查 TMDB."""
 
         def _norm_name(name: str) -> str:
             return re.sub(r"[^\w\u4e00-\u9fff]", "", name.lower()).strip()
@@ -599,7 +638,7 @@ class MediaService:
 
         # 3. Lookup: 并发查询去重后的唯一组合
         lookup_results = {}
-        if unique_keys:
+        if unique_keys and lookup:
             log.info(f"[MediaService]批量识别 {len(items)} 条，去重后 {len(unique_keys)} 条需查 TMDB")
             max_workers = min(len(unique_keys), 8)
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -688,6 +727,7 @@ class MediaService:
                         "external_ids": looked_up.external_ids,
                     }
                     _promote_tmdb_anime_type(info)
+                    self._attach_provider_identity(info, provider="tmdb", external_id=looked_up.tmdb_id)
             info.site = item.get("site")
             info.enclosure = item.get("enclosure")
             info.size = item.get("size", 0)
@@ -920,6 +960,7 @@ class MediaService:
                 "external_ids": looked_up.external_ids,
             }
             _promote_tmdb_anime_type(info)
+            self._attach_provider_identity(info, provider="tmdb", external_id=looked_up.tmdb_id)
             return IdentifyStatus.HIT, info
         return IdentifyStatus.NOT_FOUND, info
 
@@ -1165,6 +1206,7 @@ class MediaService:
                             "external_ids": looked_up.external_ids,
                         }
                         info.set_provider_data(info.provider_data)
+                    self._attach_provider_identity(info, provider="tmdb", external_id=info.tmdb_id)
                 if episode_format:
                     begin_ep, end_ep, part = episode_format.split_episode(item["title"])
                     if begin_ep is not None:

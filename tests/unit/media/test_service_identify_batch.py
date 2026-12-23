@@ -4,6 +4,7 @@
 否则英文标题（大小写/分隔符变化）lookup 结果无法映射回条目。
 """
 
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 from app.domain.media_types import ProviderMediaType
@@ -43,6 +44,32 @@ class TestIdentifyBatchKeyConsistency:
         info = results[0]
         assert info.tmdb_id == 872585
         assert info.title == "奥本海默"
+        assert info.metadata_ref == "tmdb:872585"
+        assert info.provider == "tmdb"
+
+    def test_attaches_canonical_identity_from_metadata_gateway(self):
+        """批量识别应通过 MetadataGateway 把 provider ref 解析为规范 identity_id."""
+        svc = _service(LookupResult(tmdb_id=313346, title="目标剧集", provider_media_type=ProviderMediaType.SERIES))
+        svc._metadata_gateway = MagicMock()
+        svc._metadata_gateway.find_identity_id.return_value = "01M5Z3XNFMAB7F6X1ASNVV5Z5B"
+
+        info = svc.identify_batch([{"title": "Target Show 2026 S01E12 1080p WEB-DL"}])[0]
+
+        assert info.identity_id == "01M5Z3XNFMAB7F6X1ASNVV5Z5B"
+        assert info.metadata_ref == "tmdb:313346"
+        svc._metadata_gateway.find_identity_id.assert_called_once_with(
+            "tmdb", "313346", media_type=ProviderMediaType.SERIES
+        )
+
+    def test_parse_batch_skips_tmdb_and_returns_parsed_info(self):
+        """多源 RSS 轮询只解析标题，不触发任何 provider lookup."""
+        svc = _service(LookupResult(tmdb_id=872585, title="奥本海默", provider_media_type=ProviderMediaType.MOVIE))
+
+        info = svc.parse_batch([{"title": "Oppenheimer 2023 2160p UHD BluRay"}])[0]
+
+        assert cast(Any, svc._lookup).lookup.call_count == 0
+        assert not info.tmdb_id
+        assert info.org_string == "Oppenheimer 2023 2160p UHD BluRay"
 
     def test_dotted_english_title_maps_back(self):
         """点号分隔英文标题：归一化后 key 一致 → 正常映射"""

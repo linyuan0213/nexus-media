@@ -1108,6 +1108,7 @@ class MetadataService:
         scope: str = "default",
     ) -> None:
         latest = self._identity_repo.latest_snapshot(identity.IDENTITY_ID, policy_key=policy_key, scope=scope)
+        self._preserve_existing_episodes(metadata, latest)
         if latest is not None and latest.SNAPSHOT_HASH == metadata.snapshot_hash:
             return
         self._link_person_credits(metadata)
@@ -1123,6 +1124,22 @@ class MetadataService:
             payload=metadata.model_dump(mode="json"),
             providers=sorted({ref.provider for ref in (*refs, *metadata.refs)}),
         )
+
+    @staticmethod
+    def _preserve_existing_episodes(metadata: MediaMetadata, latest) -> None:
+        """分集抓取失败返回空列表时，保留上一份有效快照中的分集，避免覆盖。"""
+        if metadata.episodes or latest is None:
+            return
+        try:
+            previous = MediaMetadata.model_validate_json(latest.PAYLOAD)
+        except Exception as exc:  # noqa: BLE001 - 旧快照不可解析时按新快照处理
+            log.debug(f"[Metadata]忽略无法解析的历史快照 {getattr(latest, 'IDENTITY_ID', '')}: {exc}")
+            return
+        if not previous.episodes:
+            return
+        metadata.episodes = list(previous.episodes)
+        metadata.snapshot_hash = compute_snapshot_hash(metadata)
+        log.info(f"[Metadata]保留已有分集快照 {metadata.identity_id}: {len(metadata.episodes)} 集")
 
     def _link_person_credits(self, metadata: MediaMetadata) -> None:
         """把 provider credits 写入人员实体；失败不影响作品快照."""
@@ -2077,6 +2094,12 @@ class MetadataService:
 
     def save_snapshot(self, identity_id: str, metadata: MediaMetadata, policy_key: str) -> None:
         """保存合成快照（调用方负责 identity 已存在）."""
+        latest = self._identity_repo.latest_snapshot(
+            identity_id,
+            policy_key=policy_key,
+            scope=metadata.scope or "default",
+        )
+        self._preserve_existing_episodes(metadata, latest)
         providers = sorted({ref.provider for ref in metadata.refs})
         self._identity_repo.save_snapshot(
             identity_id,

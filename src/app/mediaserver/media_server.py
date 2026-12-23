@@ -754,10 +754,14 @@ class MediaServer:
         if server_id is not None:
             client = self._get_client(server_id)
             return client.download_image(url) if client else None
-        for cls in get_all_clients():
-            server = self.__build_class(cls.client_id, None)
-            if server:
-                content = server.download_image(url)
+        server_ids = [int(option["id"]) for option in self.get_server_options()]
+        for target_id in server_ids:
+            client = self._get_client(target_id)
+            if client:
+                content = client.download_image(url)
                 if content:
                     return content
-        return None
+        if server_ids:
+            return None
+        client = self._get_client()
+        return client.download_image(url) if client else None

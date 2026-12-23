@@ -1,12 +1,13 @@
 """Tests for app.services.subscribe.management services."""
 
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 from app.domain.media_types import ProviderMediaType
 from app.events.bus import EventBus
 from app.services.subscribe.management.add_service import SubscribeAddService
-from app.services.subscribe.management.finish_service import SubscribeFinishService
+from app.services.subscribe.management.finish_service import SubscribeFinishService, _subscription_note
 from app.services.subscribe.management.refresh_service import SubscribeRefreshService
 from app.services.subscribe.management.update_service import SubscribeUpdateService
 
@@ -76,6 +77,10 @@ class TestSubscribeFinishService:
         result = svc.finish_rss_subscribe(1, None, MagicMock())
         assert result is None
 
+    def test_subscription_note_falls_back_to_legacy_desc_json(self):
+        row = SimpleNamespace(NOTE="{}", DESC='{"source_provider": "bangumi"}')
+        assert _subscription_note(row) == {"source_provider": "bangumi"}
+
     def test_finish_movie(self):
         movie_repo = MagicMock()
         rss = MagicMock()
@@ -126,6 +131,49 @@ class TestSubscribeFinishService:
         assert upsert_kwargs["total"] == 12  # 回归：此前取 TOTAL_EP(None) → 历史显示"共 0 集"
         assert upsert_kwargs["start"] == 12
         delete_fn.assert_called_once_with(mtype=ProviderMediaType.SERIES, rssid=1)
+
+    def test_finish_tv_reads_note_json_without_parsing_overview(self):
+        tv_repo = MagicMock()
+        rss = MagicMock()
+        rss.ID = 1
+        rss.NAME = "FX战士久留美"
+        rss.YEAR = "2026"
+        rss.TMDBID = "123"
+        rss.TOTAL = 12
+        rss.TOTAL_EP = 12
+        rss.SEASON = "S01"
+        rss.SEASON_NUMBER = 1
+        rss.CURRENT_EP = 12
+        rss.OVER_EDITION = False
+        rss.IDENTITY_ID = "identity-1"
+        rss.SERIES_KEY = None
+        rss.CONTENT_PROFILE = "default"
+        rss.IMAGE = ""
+        rss.USER_ID = None
+        rss.ANCHOR_PROVIDER = "content_id"
+        rss.ANCHOR_EXTERNAL_ID = "external-1"
+        rss.PROVIDER = "tmdb"
+        rss.METADATA_REF = "id:identity-1"
+        rss.DESC = "普通剧情简介，包含 { 但不是 JSON"
+        rss.NOTE = '{"source_provider": "bangumi"}'
+        tv_repo.get_all.return_value = [rss]
+        history_repo = MagicMock()
+        message = MagicMock()
+        delete_fn = MagicMock(return_value=True)
+        svc = SubscribeFinishService(MagicMock(), tv_repo, history_repo, message, MagicMock())
+        media = MagicMock()
+        media.type = ProviderMediaType.SERIES
+        media.get_poster_image.return_value = "poster.jpg"
+        media.overview = "overview"
+        media.get_season_string.return_value = "S01"
+        media.to_dict.return_value = {}
+
+        with patch("app.services.subscribe.management.finish_service.LifecycleProjector") as projector_cls:
+            svc.finish_rss_subscribe(1, media, delete_fn)
+
+        delete_fn.assert_called_once_with(mtype=ProviderMediaType.SERIES, rssid=1)
+        outcome = projector_cls.return_value.record_subscription_outcome.call_args.kwargs
+        assert outcome["source_provider"] == "bangumi"
 
     def test_finish_tv_legacy_total_ep_fallback(self):
         """TOTAL 为空（历史数据）时回退用 TOTAL_EP"""

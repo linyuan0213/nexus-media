@@ -286,12 +286,15 @@ class TransferEngine:
     def _subtitle_match(file_name: str, sub_name: str, meta, sub_meta) -> bool:
         if os.path.splitext(file_name)[0] == os.path.splitext(sub_name)[0]:
             return True
+        # 标题一致不能绕过季/集校验，否则整季字幕会串集。
+        if meta.get_season_string() and meta.get_season_string() != sub_meta.get_season_string():
+            return False
+        if meta.get_episode_string() and meta.get_episode_string() != sub_meta.get_episode_string():
+            return False
         if sub_meta.cn_name and sub_meta.cn_name == meta.cn_name:
             return True
         if sub_meta.en_name and sub_meta.en_name == meta.en_name:
             return True
-        if meta.get_season_string() and meta.get_season_string() != sub_meta.get_season_string():
-            return False
         return not (meta.get_episode_string() and meta.get_episode_string() != sub_meta.get_episode_string())
 
     @staticmethod

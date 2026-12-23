@@ -1,6 +1,7 @@
 """TransferEngine.transfer_subtitles 单元测试"""
 
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -33,6 +34,66 @@ class TestTransferSubtitles:
         # 原字幕未被转移（仍在源目录），无异常
         assert (tmp_path / sub).exists()
         assert not (tmp_path / "out" / "Show.S01E01.chi.zh-cn.1.srt").exists()
+
+    def test_subtitle_match_rejects_cross_episode_even_with_same_title(self, engine):
+        meta = SimpleNamespace(
+            cn_name="药屋少女的呢喃",
+            en_name="The Apothecary Diaries",
+            get_season_string=lambda: "S02",
+            get_episode_string=lambda: "E25",
+        )
+        sub_meta = SimpleNamespace(
+            cn_name="药屋少女的呢喃",
+            en_name="The Apothecary Diaries",
+            get_season_string=lambda: "S02",
+            get_episode_string=lambda: "E26",
+        )
+
+        assert engine._subtitle_match("Show.S02E25.mkv", "Show.S02E26.ass", meta, sub_meta) is False
+
+    def test_subtitle_match_rejects_different_season(self, engine):
+        meta = SimpleNamespace(
+            cn_name="药屋少女的呢喃",
+            en_name="The Apothecary Diaries",
+            get_season_string=lambda: "S02",
+            get_episode_string=lambda: "E25",
+        )
+        sub_meta = SimpleNamespace(
+            cn_name="药屋少女的呢喃",
+            en_name="The Apothecary Diaries",
+            get_season_string=lambda: "S01",
+            get_episode_string=lambda: "E25",
+        )
+
+        assert engine._subtitle_match("Show.S02E25.mkv", "Show.S01E25.ass", meta, sub_meta) is False
+
+    def test_subtitle_match_accepts_same_episode_with_different_tags(self, engine):
+        meta = SimpleNamespace(
+            cn_name="药屋少女的呢喃",
+            en_name="The Apothecary Diaries",
+            get_season_string=lambda: "S02",
+            get_episode_string=lambda: "E25",
+        )
+        sub_meta = SimpleNamespace(
+            cn_name="药屋少女的呢喃",
+            en_name="The Apothecary Diaries",
+            get_season_string=lambda: "S02",
+            get_episode_string=lambda: "E25",
+        )
+
+        assert engine._subtitle_match("Show.S02E25.mkv", "Show.S02E25.1080p.ass", meta, sub_meta) is True
+
+    def test_transfer_subtitles_does_not_link_other_episode(self, engine, tmp_path):
+        video = "药屋少女的呢喃.S02E25.1080p.mkv"
+        sub = "药屋少女的呢喃.S02E26.1080p.JPSC.ass"
+        _make_files(tmp_path, {video: b"v", sub: b"wrong-episode-subtitle"})
+        out_dir = tmp_path / "out"
+        out_dir.mkdir()
+        new_name = str(out_dir / "药屋少女的呢喃.S02E25.mkv")
+
+        engine.transfer_subtitles(str(tmp_path / video), new_name, "link")
+
+        assert list(out_dir.glob("*.ass")) == []
 
     def test_next_tag_when_size_differs(self, engine, tmp_path):
         video = "Show.S01E01.1080p.mkv"

@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from api.deps import get_downloader_service, require_any_permission, require_permission
+from api.deps import get_downloader_service, get_media_file_service, require_any_permission, require_permission
 from app.db.repositories.lifecycle_repository import (
     LifecycleRepository,
     lifecycle_event_to_dict,
@@ -169,6 +169,21 @@ def retry_lifecycle(
 ):
     try:
         return success(data=LifecycleActionService().retry(identity_id, season, episode))
+    except LifecycleActionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{identity_id}/rescrape", summary="重新刮削生命周期条目")
+def rescrape_lifecycle(
+    identity_id: str,
+    season: int = Query(default=0, ge=0),
+    episode: int = Query(default=0, ge=0),
+    media_file_svc: Any = Depends(get_media_file_service),
+    _current_user: UserContext = Depends(require_permission("library:manage")),
+):
+    try:
+        action = LifecycleActionService(media_file_service=media_file_svc)
+        return success(data=action.rescrape(identity_id, season, episode))
     except LifecycleActionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

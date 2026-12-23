@@ -160,6 +160,50 @@ class TestSubscribeQueryService:
         assert "1" in result
         assert result["1"]["over_edition"] is True
 
+    def test_get_subscribe_movies_keeps_fields_when_overview_contains_brace(self):
+        movie_repo = MagicMock()
+        rss = MagicMock()
+        rss.ID = 1
+        rss.NAME = "Test"
+        rss.YEAR = "2024"
+        rss.TMDBID = "123"
+        rss.IMAGE = "img.jpg"
+        rss.DESC = "普通剧情简介，包含 { 但不是 JSON"
+        rss.NOTE = '{"source_provider": "tmdb"}'
+        rss.RSS_SITES = '["site1"]'
+        rss.SEARCH_SITES = "[]"
+        rss.OVER_EDITION = 0
+        rss.FILTER_RESTYPE = None
+        rss.FILTER_PIX = None
+        rss.FILTER_TEAM = None
+        rss.FILTER_RULE = None
+        rss.FILTER_INCLUDE = None
+        rss.FILTER_EXCLUDE = None
+        rss.FILTER_FREE = 0
+        rss.DOWNLOAD_SETTING = None
+        rss.SAVE_PATH = None
+        rss.FUZZY_MATCH = 0
+        rss.KEYWORD = None
+        rss.USER_ID = None
+        rss.ANCHOR_PROVIDER = None
+        rss.ANCHOR_EXTERNAL_ID = None
+        rss.METADATA_REF = "tmdb:123"
+        rss.CONTENT_PROFILE = "default"
+        rss.METADATA_POLICY = None
+        rss.NAMING_PROFILE = None
+        movie_repo.get_all.return_value = [rss]
+        sites = MagicMock()
+        sites.get_site_names.return_value = ["site1"]
+        indexer = MagicMock()
+        indexer.get_user_indexer_names.return_value = []
+        svc = SubscribeQueryService(
+            movie_repo, MagicMock(), MagicMock(), MagicMock(), sites, indexer, metadata_gateway=MagicMock()
+        )
+
+        result = svc.get_subscribe_movies()
+
+        assert result["1"]["rss_sites"] == ["site1"]
+
 
 class TestSubscribeMatcher:
     """Test suite for SubscribeMatcher."""

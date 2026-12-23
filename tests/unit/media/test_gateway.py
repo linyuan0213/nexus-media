@@ -244,3 +244,14 @@ def test_l2_cache_is_shared_between_gateway_instances():
 
     assert service.compose_for_ref.call_count == 1
     assert second.metrics()["l2_hit"] >= 1
+
+
+def test_find_identity_id_delegates_with_normalized_media_type():
+    service = MagicMock()
+    service.find_identity_id.return_value = "01M5Z3XNFMAB7F6X1ASNVV5Z5B"
+    gateway = MetadataGateway(service)
+
+    identity_id = gateway.find_identity_id("TMDB", 313346, media_type=ProviderMediaType.ANIME)
+
+    assert identity_id == "01M5Z3XNFMAB7F6X1ASNVV5Z5B"
+    service.find_identity_id.assert_called_once_with("tmdb", "313346", scope="default", media_type="anime")

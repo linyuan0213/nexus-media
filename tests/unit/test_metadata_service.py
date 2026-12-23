@@ -9,10 +9,13 @@ from app.core.exceptions import ValidationError
 from app.core.settings import settings
 from app.domain.media_types import MediaKind, ProviderMediaType, media_kind_of
 from app.media.metadata import (
+    EpisodeRecord,
+    MediaMetadata,
     ProviderCapability,
     ProviderDescriptor,
     ProviderRecord,
     ProviderRef,
+    compute_snapshot_hash,
     get_preset,
 )
 from app.media.metadata.registry import MetadataRegistry
@@ -177,6 +180,55 @@ def test_save_snapshot_delegates_to_repository():
     assert identity_id == "identity-1"
     assert kwargs["policy_key"] == "tmdb_primary"
     assert kwargs["snapshot_hash"] == result.metadata.snapshot_hash
+
+
+def test_save_snapshot_preserves_existing_episodes_when_new_snapshot_is_empty():
+    svc, repo = _service()
+    old = MediaMetadata(
+        identity_id="identity-1",
+        media_type=ProviderMediaType.ANIME,
+        content_profile="anime",
+        episodes=[EpisodeRecord(season_number=2, episode_number=25, title="第一集")],
+    )
+    old.snapshot_hash = compute_snapshot_hash(old)
+    svc.save_snapshot("identity-1", old, "bangumi_primary")
+
+    new = MediaMetadata(
+        identity_id="identity-1",
+        media_type=ProviderMediaType.ANIME,
+        content_profile="anime",
+        extra={"source": "refresh"},
+    )
+    new.snapshot_hash = compute_snapshot_hash(new)
+    svc.save_snapshot("identity-1", new, "bangumi_primary")
+
+    assert [episode.episode_number for episode in new.episodes] == [25]
+    assert repo.saved[-1][1]["payload"]["episodes"][0]["episode_number"] == 25
+    assert repo.saved[-1][1]["snapshot_hash"] == compute_snapshot_hash(new)
+
+
+def test_persist_snapshot_preserves_existing_episodes_when_refresh_has_none():
+    svc, repo = _service()
+    old = MediaMetadata(
+        identity_id="identity-1",
+        media_type=ProviderMediaType.ANIME,
+        content_profile="anime",
+        episodes=[EpisodeRecord(season_number=2, episode_number=25, title="第一集")],
+    )
+    old.snapshot_hash = compute_snapshot_hash(old)
+    svc.save_snapshot("identity-1", old, "bangumi_primary")
+
+    new = MediaMetadata(
+        identity_id="identity-1",
+        media_type=ProviderMediaType.ANIME,
+        content_profile="anime",
+        extra={"source": "refresh"},
+    )
+    new.snapshot_hash = compute_snapshot_hash(new)
+    svc._persist_snapshot(SimpleNamespace(IDENTITY_ID="identity-1"), new, "bangumi_primary", [])
+
+    assert [episode.episode_number for episode in new.episodes] == [25]
+    assert repo.saved[-1][1]["payload"]["episodes"][0]["episode_number"] == 25
 
 
 def test_get_policy_anchor_resolution():

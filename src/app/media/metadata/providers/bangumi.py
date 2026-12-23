@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Protocol
 
+import log
 from app.domain.connectivity import ConnectivityTarget
 from app.domain.media_types import MediaKind, ProviderMediaType, provider_media_type_of
 from app.media.external.bangumi import Bangumi
@@ -258,7 +259,8 @@ class BangumiProvider:
             return []
         try:
             raw = getter(ref.external_id)
-        except Exception:  # noqa: BLE001 - 分集失败不影响详情
+        except Exception as exc:  # noqa: BLE001 - 分集失败不影响详情
+            log.warn(f"[BangumiProvider]获取分集失败 {ref.external_id}: {exc}")
             return []
         result: list[EpisodeRecord] = []
         for item in raw or []:

@@ -156,3 +156,36 @@ class TestDownloadPoster:
     def test_rejects_empty_args(self, service):
         assert service.download_poster("", "/tmp") is False
         assert service.download_poster("https://example.com/a.jpg", "") is False
+
+
+class TestScrapMediaPaths:
+    def test_empty_paths(self, service):
+        assert service.scrap_media_paths(["", "  "]) == "请指定刮削路径"
+        service._thread_executor.submit.assert_not_called()
+
+    def test_submits_batch_once_and_deduplicates(self, service):
+        result = service.scrap_media_paths(
+            ["/media/A.mkv", "/media/B.mkv", "/media/A.mkv"],
+            backend_id="local",
+        )
+
+        assert result == "已提交 2 个刮削任务，正在后台运行。"
+        service._thread_executor.submit.assert_called_once()
+        call = service._thread_executor.submit.call_args
+        assert call.args[1] == ["/media/A.mkv", "/media/B.mkv"]
+        assert call.args[2] is None
+
+    def test_single_path_keeps_legacy_message(self, service):
+        result = service.scrap_media_path("/media/A.mkv", backend_id="local")
+
+        assert result == "刮削任务已提交，正在后台运行。"
+        service._thread_executor.submit.assert_called_once()
+
+    def test_scrape_paths_runs_folder_scraper_for_each_path(self, service):
+        service._scrape_paths(["/media/A.mkv", "/media/B.mkv"], None)
+
+        assert [call.args[0] for call in service._scraper.folder_scraper.call_args_list] == [
+            "/media/A.mkv",
+            "/media/B.mkv",
+        ]
+        assert all(call.args[2] == "force_all" for call in service._scraper.folder_scraper.call_args_list)
