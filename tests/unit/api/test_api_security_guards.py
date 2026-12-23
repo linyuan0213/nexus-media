@@ -22,6 +22,7 @@ class TestImageSSRF:
         assert _is_blocked_ip("10.0.0.5") is True
         assert _is_blocked_ip("192.168.1.1") is True
         assert _is_blocked_ip("169.254.169.254") is True
+        assert _is_blocked_ip("198.18.1.153") is True
         assert _is_blocked_ip("1.1.1.1") is False
 
     def test_guard_blocks_non_http_scheme(self):
@@ -35,6 +36,31 @@ class TestImageSSRF:
         )
         with pytest.raises(NexusError):
             _guard_image_url("http://metadata.local/latest")
+
+    def test_guard_skips_local_dns_when_http_proxy_configured(self, monkeypatch):
+        monkeypatch.setattr(
+            image_mod,
+            "get_proxies",
+            lambda: {"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"},
+            raising=False,
+        )
+
+        def _fail_getaddrinfo(*_args, **_kwargs):
+            raise AssertionError("代理转发时不应在本地解析并拦截 fake-ip")
+
+        monkeypatch.setattr(image_mod.socket, "getaddrinfo", _fail_getaddrinfo)
+
+        _guard_image_url("https://lain.bgm.tv/pic/cover/l/example.jpg")
+
+    def test_guard_still_blocks_literal_private_ip_with_http_proxy(self, monkeypatch):
+        monkeypatch.setattr(
+            image_mod,
+            "get_proxies",
+            lambda: {"http": "http://127.0.0.1:7890"},
+            raising=False,
+        )
+        with pytest.raises(NexusError):
+            _guard_image_url("http://192.168.1.10/secret.jpg")
 
     def test_guard_allows_public_address(self, monkeypatch):
         monkeypatch.setattr(

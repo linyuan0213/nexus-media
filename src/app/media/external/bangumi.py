@@ -43,9 +43,7 @@ class Bangumi:
         params = {}
         if kwargs:
             params.update(kwargs)
-        resp = HttpClient(config=HttpClientConfig(proxy_url=_proxy_url_from_settings(), timeout=10)).get(
-            url=req_url, params=params
-        )
+        resp = HttpClient(config=HttpClientConfig(proxy_url=_proxy_url_from_settings())).get(url=req_url, params=params)
         return resp.json()
 
     def calendar(self):
@@ -112,7 +110,7 @@ class Bangumi:
                 return data.get("data") or []
             return data if isinstance(data, list) else []
         except Exception as e:  # noqa: BLE001
-            log.debug(f"获取Bangumi分集失败: {bid}, {e}")
+            log.warn(f"获取Bangumi分集失败: {bid}, {e}")
             return []
 
     def relations(self, bid) -> list:
