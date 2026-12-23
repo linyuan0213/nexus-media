@@ -15,13 +15,18 @@ class MediaLibrary:
     """媒体库工具 — 遍历文件、从 NFO 提取 TMDB ID"""
 
     @staticmethod
+    def _is_media_path(path: str) -> bool:
+        return os.path.splitext(str(path or ""))[-1].lower() in RMT_MEDIAEXT
+
+    @staticmethod
     def get_library_files(in_path, exclude_path=None, backend: StorageBackend | None = None):
         """获取媒体库文件列表（生成器）"""
         if backend is not None:
             yield from MediaLibrary._get_library_files_remote(in_path, exclude_path, backend)
             return
         if not os.path.isdir(in_path):
-            yield in_path
+            if MediaLibrary._is_media_path(in_path):
+                yield in_path
             return
         for root, _dirs, files in os.walk(in_path):
             if exclude_path and any(
@@ -30,7 +35,7 @@ class MediaLibrary:
                 continue
             for file in files:
                 cur_path = os.path.join(root, file)
-                if os.path.splitext(file)[-1].lower() in RMT_MEDIAEXT:
+                if MediaLibrary._is_media_path(cur_path):
                     yield cur_path
 
     @staticmethod
@@ -43,11 +48,11 @@ class MediaLibrary:
             info = backend.stat(in_path)
         except Exception:  # noqa: BLE001
             info = None
-        if info is not None:
-            if not info.is_dir:
+        if info is not None and not info.is_dir:
+            if MediaLibrary._is_media_path(in_path):
                 yield in_path
             return
-        if os.path.splitext(in_path)[-1].lower() in RMT_MEDIAEXT and backend.exists(in_path):
+        if info is None and MediaLibrary._is_media_path(in_path) and backend.exists(in_path):
             yield in_path
             return
         try:
@@ -57,7 +62,7 @@ class MediaLibrary:
                     continue
                 if fi.is_dir:
                     yield from MediaLibrary._get_library_files_remote(cur_path, exclude_path, backend)
-                elif os.path.splitext(cur_path)[-1].lower() in RMT_MEDIAEXT:
+                elif MediaLibrary._is_media_path(cur_path):
                     yield cur_path
         except Exception as e:  # noqa: BLE001
             log.debug(f"[MediaLibrary]遍历远程目录失败 {in_path}: {e}")

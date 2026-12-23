@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import re
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Integer, cast, func
+from sqlalchemy import Integer, cast, func, or_
 
 import log
 from app.db.models.download import DOWNLOADHISTORY
@@ -329,6 +330,33 @@ class LifecycleRepository(BaseRepository):
             if episode is not None:
                 query = query.filter(MediaLifecycleEvent.EPISODE == int(episode))
             return query.order_by(MediaLifecycleEvent.OCCURRED_AT.desc(), MediaLifecycleEvent.ID.desc()).first()
+
+    def latest_media_file(self, identity_id: str, season: int = 0, episode: int = 0) -> tuple[str, str] | None:
+        """解析生命周期条目对应的最近媒体文件路径和存储后端."""
+        with self.readonly() as db:
+            query = db.query(TRANSFERLEDGER).filter(
+                TRANSFERLEDGER.IDENTITY_ID == identity_id,
+                TRANSFERLEDGER.PURGED_AT.is_(None),
+                TRANSFERLEDGER.USER_DELETED_DEST_AT.is_(None),
+                TRANSFERLEDGER.DEST_PATH != "",
+                or_(
+                    TRANSFERLEDGER.DEST_STATE.is_(None),
+                    TRANSFERLEDGER.DEST_STATE.notin_(("deleted", "missing")),
+                ),
+            )
+            if season:
+                query = query.filter(TRANSFERLEDGER.SEASON_NUMBER == int(season))
+            if episode:
+                query = query.filter(TRANSFERLEDGER.EPISODE_NUMBER == int(episode))
+            row = query.order_by(TRANSFERLEDGER.LAST_AT.desc(), TRANSFERLEDGER.ID.desc()).first()
+        if row is None:
+            return None
+        dest_path = str(row.DEST_PATH or "").strip()
+        dest_filename = str(row.DEST_FILENAME or "").strip()
+        path = os.path.join(dest_path, dest_filename) if dest_filename else dest_path
+        if not path:
+            return None
+        return path, str(row.DEST_BACKEND or "local")
 
     def latest_download_task(self, identity_id: str) -> tuple[str, str] | None:
         with self.readonly() as db:

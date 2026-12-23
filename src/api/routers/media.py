@@ -164,7 +164,8 @@ class MediaInfoRequest(BaseModel):
 
 
 class MediaPathScrapRequest(BaseModel):
-    path: str
+    path: str | None = None
+    paths: list[str] = Field(default_factory=list)
     backend_id: str = "local"
 
 
@@ -548,7 +549,13 @@ def media_path_scrap(
     current_user=Depends(require_permission("library:manage")),
     svc: MediaFileService = Depends(get_media_file_service),
 ):
-    msg = svc.scrap_media_path(path=req.path, backend_id=req.backend_id)
+    if req.path and not req.paths:
+        msg = svc.scrap_media_path(path=req.path, backend_id=req.backend_id)
+    else:
+        paths = list(req.paths)
+        if req.path:
+            paths.insert(0, req.path)
+        msg = svc.scrap_media_paths(paths=paths, backend_id=req.backend_id)
     if msg.startswith("请"):
         return fail(code=ErrorCode.OPERATION_FAILED, msg=msg)
     return success(message=msg)

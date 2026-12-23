@@ -219,7 +219,7 @@ class MediaFileService:
                         dst_item = _make_path(dest, "同步目标目录", "sync_dest", dst_backend)
                         if dst_item:
                             sync_dest_paths.append(dst_item)
-        except (ServiceError, RepositoryError, DomainError):
+        except ServiceError, RepositoryError, DomainError:
             raise
         except Exception as e:  # noqa: BLE001
             log.debug(f"[FileOps]忽略异常: {e}")
@@ -269,13 +269,24 @@ class MediaFileService:
 
     def scrap_media_path(self, path: str, backend_id: str = "local") -> str:
         """刮削媒体路径，支持本地和远程后端"""
-        if not path:
+        return self.scrap_media_paths([path], backend_id=backend_id)
+
+    def scrap_media_paths(self, paths: list[str], backend_id: str = "local") -> str:
+        """批量刮削路径，合并为一个后台任务避免逐条请求触发限流"""
+        normalized = list(dict.fromkeys(str(path).strip() for path in paths if str(path or "").strip()))
+        if not normalized:
             return "请指定刮削路径"
         dst_backend = None
         if backend_id and backend_id != "local":
             dst_backend = self._resolve_backend(backend_id)
-        self._thread_executor.submit(self._scraper.folder_scraper, path, None, "force_all", dst_backend)
-        return "刮削任务已提交，正在后台运行。"
+        self._thread_executor.submit(self._scrape_paths, normalized, dst_backend)
+        if len(normalized) == 1:
+            return "刮削任务已提交，正在后台运行。"
+        return f"已提交 {len(normalized)} 个刮削任务，正在后台运行。"
+
+    def _scrape_paths(self, paths: list[str], dst_backend) -> None:
+        for path in paths:
+            self._scraper.folder_scraper(path, None, "force_all", dst_backend)
 
     def download_poster(self, url: str, media_dir: str) -> bool:
         """从指定 URL 下载海报到媒体目录，供维护任务复用."""

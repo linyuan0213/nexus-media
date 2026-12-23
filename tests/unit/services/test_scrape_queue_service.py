@@ -78,6 +78,26 @@ class TestScrapeQueueService:
             LifecycleStage.IN_LIBRARY,
         ]
 
+    def test_scrape_event_payload_persists_rescrape_target(self):
+        task = Task.create(
+            "scrape:file",
+            "scrape.file",
+            {
+                "dir_path": "/media/Show",
+                "file_name": "S01E02",
+                "file_ext": ".mkv",
+                "backend_id": "2",
+                "finalize": {"out_path": "/media/Show/S01E02.mkv"},
+            },
+        )
+
+        payload = ScrapeQueueService._scrape_path_payload(task)
+
+        assert payload == {
+            "path": "/media/Show/S01E02.mkv",
+            "backend_id": "2",
+        }
+
     def test_submit_folder_scrape_executes_async(self):
         scraper = MagicMock()
         done = threading.Event()
