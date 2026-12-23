@@ -348,9 +348,9 @@ class RssFeedStrategy:
 
         identify_results = {}
         if to_identify:
-            log.info(f"[RssFeedStrategy] 批量识别 {len(to_identify)} 条不重复结果 ...")
+            log.info(f"[RssFeedStrategy] 多源标题解析 {len(to_identify)} 条不重复结果 ...")
             try:
-                batch_results = self.media.identify_batch(to_identify)
+                batch_results = self.media.parse_batch(to_identify)
                 for item, info in zip(to_identify, batch_results, strict=False):
                     identify_results[item["idx"]] = info
             except (MediaError, NetworkError) as e:
@@ -385,30 +385,11 @@ class RssFeedStrategy:
                 if not media_info:
                     log.warn(f"[RssFeedStrategy] {title} 无法识别出媒体信息！")
                     continue
-                elif not media_info.provider_data:
-                    log.info(f"[RssFeedStrategy] {title} 识别为 {media_info.get_name()} 未匹配到 TMDB 媒体信息")
-
                 media_info.set_torrent_info(
                     size=size, page_url=page_url, site=site_name, site_order=site_order, enclosure=enclosure
                 )
 
-                ref = media_info.get_media_ref()
                 season_episode = media_info.get_season_episode_string()
-                if ref is not None and ref.provider != "tmdb":
-                    is_done = getattr(self.download_repo, "is_completed_by_identity", None)
-                    if is_done and is_done(
-                        identity_id=getattr(media_info, "identity_id", None),
-                        anchor_provider=ref.provider,
-                        anchor_external_id=ref.external_id,
-                        season_episode=season_episode,
-                    ):
-                        log.info(f"[RssFeedStrategy] {title} 已完成下载，跳过")
-                        continue
-                elif media_info.tmdb_id and self.download_repo.is_completed_by_tmdb(
-                    str(media_info.tmdb_id), season_episode
-                ):
-                    log.info(f"[RssFeedStrategy] {title} 已完成下载，跳过")
-                    continue
 
                 match_flag, match_msg, match_info = self.matcher.match(
                     media_info=media_info,
@@ -438,22 +419,52 @@ class RssFeedStrategy:
                         log.warn(f"[RssFeedStrategy] {match_info.get('name')} 站点属性解析失败，标记为错误状态")
                     continue
 
+                media_info.content_profile = str(match_info.get("content_profile") or media_info.content_profile or "")
+                media_info.anchor_provider = match_info.get("anchor_provider")
+                media_info.anchor_external_id = match_info.get("anchor_external_id")
+                media_info.identity_id = match_info.get("identity_id")
+                media_info.series_key = match_info.get("series_key")
+                media_info.provider = match_info.get("provider")
+                media_info.metadata_ref = match_info.get("metadata_ref")
+                matched_identity_id = str(media_info.identity_id or "").strip()
+                matched_anchor_provider = str(media_info.anchor_provider or "").strip()
+                matched_anchor_external = str(media_info.anchor_external_id or "").strip()
+                is_done = getattr(self.download_repo, "is_completed_by_identity", None)
+                if is_done and (matched_identity_id or (matched_anchor_provider and matched_anchor_external)):
+                    if (
+                        is_done(
+                            identity_id=matched_identity_id or None,
+                            anchor_provider=matched_anchor_provider or None,
+                            anchor_external_id=matched_anchor_external or None,
+                            season_episode=season_episode,
+                        )
+                        is True
+                    ):
+                        log.info(f"[RssFeedStrategy] {title} 已完成下载（订阅身份），跳过")
+                        continue
+
                 if not match_info.get("fuzzy_match"):
                     ref = media_info.get_media_ref()
                     if not media_info.provider_data and ref is not None and self._metadata_gateway is not None:
-                        media_info.set_provider_data(
-                            self._metadata_gateway.details(ref.provider, ref.external_id, media_type=media_info.type)
+                        detail = self._metadata_gateway.details(
+                            ref.provider,
+                            ref.external_id,
+                            media_type=media_info.type,
                         )
-                    elif not media_info.provider_data and media_info.tmdb_id and self._metadata_gateway is not None:
-                        media_info.set_provider_data(
-                            self._metadata_gateway.details("tmdb", media_info.tmdb_id, media_type=media_info.type)
-                        )
+                        # MediaInfo.provider_data 仍是 TMDB 形状兼容字段；非该形状只用于身份匹配。
+                        if isinstance(detail, dict) and detail.get("id"):
+                            media_info.set_provider_data(detail)
                     if not media_info.provider_data:
-                        # 插件内容画像/非 TMDB 锚点不依赖 TMDB provider_data；
-                        # 命中订阅后继续走下载，避免插件订阅被静默跳过。
-                        profile = str(match_info.get("content_profile") or "default")
-                        anchor_provider = str(match_info.get("anchor_provider") or "")
-                        if profile in ("", "default") and anchor_provider in ("", "tmdb"):
+                        # 已匹配到规范身份/锚点的多源订阅可直接继续；仅无身份的旧订阅要求 provider_data。
+                        has_identity = bool(
+                            str(match_info.get("identity_id") or "").strip()
+                            or (
+                                str(match_info.get("anchor_provider") or "").strip()
+                                and str(match_info.get("anchor_external_id") or "").strip()
+                            )
+                        )
+                        if not has_identity:
+                            log.info(f"[RssFeedStrategy] {title} 缺少规范身份和 provider_data，跳过下载")
                             continue
 
                     if not match_info.get("over_edition"):
@@ -467,28 +478,25 @@ class RssFeedStrategy:
                                 season = season_number(match_info.get("season")) or 1
                             total_ep = match_info.get("total")
                             current_ep = match_info.get("current_ep")
-                            # 懒更新：TMDB 集数增加时自动同步，避免订阅停留在旧集数
-                            # 优先用季详情集数（12h 缓存，episode_count 常滞后），失败再退回主详情
-                            if match_info.get("id") and media_info.tmdb_id:
+                            # 懒更新：所选来源集数增加时自动同步，避免订阅停留在旧集数
+                            source_ref = media_info.get_media_ref()
+                            if match_info.get("id") and source_ref is not None and self._metadata_gateway is not None:
                                 try:
-                                    new_total = 0
-                                    if self._metadata_gateway is not None:
-                                        new_total = self._metadata_gateway.resolve_season_episode_count(
-                                            context=self._metadata_context(media_info),
-                                            provider="tmdb",
-                                            external_id=str(media_info.tmdb_id or ""),
-                                            title=str(media_info.title or ""),
-                                            year=str(media_info.year or "") or None,
-                                            media_type=media_info.type or ProviderMediaType.SERIES,
-                                            season=season,
-                                            content_profile=str(media_info.content_profile or "default"),
-                                            provider_data=media_info.provider_data,
-                                            prefer_detail=True,
-                                        )
+                                    new_total = self._metadata_gateway.resolve_season_episode_count(
+                                        context=self._metadata_context(media_info),
+                                        provider=source_ref.provider,
+                                        external_id=source_ref.external_id,
+                                        title=str(media_info.title or ""),
+                                        year=str(media_info.year or "") or None,
+                                        media_type=media_info.type or ProviderMediaType.SERIES,
+                                        season=season,
+                                        content_profile=str(media_info.content_profile or "default"),
+                                        provider_data=media_info.provider_data,
+                                    )
                                     if new_total > 0 and (total_ep is None or new_total > total_ep):
                                         log.info(
                                             f"[RssFeedStrategy] {media_info.get_title_string()} S{season} "
-                                            f"TMDB 总集数更新: {total_ep or 0} -> {new_total}"
+                                            f"总集数更新: {total_ep or 0} -> {new_total}"
                                         )
                                         old_total = int(total_ep or 0)
                                         total_ep = int(new_total)
@@ -499,13 +507,13 @@ class RssFeedStrategy:
                                             lack_episodes=new_missing,
                                         )
                                 except Exception as e:  # noqa: BLE001
-                                    log.debug(f"[RssFeedStrategy] TMDB 集数检查异常: {e}")
+                                    log.debug(f"[RssFeedStrategy] 集数检查异常: {e}")
                             episodes = self.subscribe.get_subscribe_tv_episodes(match_info.get("id"))
                             if episodes is None:
                                 episodes = []
                                 if current_ep:
                                     episodes = list(range(int(current_ep), int(total_ep or 0) + 1))
-                            media_key = media_series_scope_key(media_info) or media_info.tmdb_id
+                            media_key = media_series_scope_key(media_info)
                             if media_key not in rss_no_exists:
                                 rss_no_exists[media_key] = []
                             # 同一季可能因多条匹配规则被多次收集，按季覆盖而非追加，
@@ -553,14 +561,6 @@ class RssFeedStrategy:
 
                 if self.sites.check_ratelimit(site_id):
                     continue
-
-                media_info.content_profile = str(match_info.get("content_profile") or media_info.content_profile or "")
-                media_info.anchor_provider = match_info.get("anchor_provider")
-                media_info.anchor_external_id = match_info.get("anchor_external_id")
-                media_info.identity_id = match_info.get("identity_id")
-                media_info.series_key = match_info.get("series_key")
-                media_info.provider = match_info.get("provider")
-                media_info.metadata_ref = match_info.get("metadata_ref")
                 media_info.set_torrent_info(
                     res_order=match_info.get("res_order"),
                     filter_rule=match_info.get("filter_rule"),
@@ -787,12 +787,12 @@ class RssFeedStrategy:
                         log.warn(f"[RssFeedStrategy]{getattr(item, 'org_string', '')} 未识别到季集，不判定订阅完成")
                         __update_tv_rss(
                             item,
-                            rss_no_exists.get(media_series_scope_key(item) or item.tmdb_id) if rss_no_exists else None,
+                            rss_no_exists.get(media_series_scope_key(item)) if rss_no_exists else None,
                         )
-                    elif not rss_no_exists or not rss_no_exists.get(media_series_scope_key(item) or item.tmdb_id):
+                    elif not rss_no_exists or not rss_no_exists.get(media_series_scope_key(item)):
                         __mark_downloaded(item)
                     else:
-                        __update_tv_rss(item, rss_no_exists.get(media_series_scope_key(item) or item.tmdb_id))
+                        __update_tv_rss(item, rss_no_exists.get(media_series_scope_key(item)))
                 log.info(f"[RssFeedStrategy] 实际下载了 {len(download_items)} 个资源")
             else:
                 log.info("[RssFeedStrategy] 未下载到任何资源")

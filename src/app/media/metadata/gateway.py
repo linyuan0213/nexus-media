@@ -552,6 +552,34 @@ class MetadataGateway:
             )
             return dict(zip(unique, values, strict=False))
 
+    def find_identity_id(
+        self,
+        provider: str,
+        external_id: str | int | None,
+        *,
+        media_type: ProviderMediaType | str | None = None,
+        scope: str = "default",
+    ) -> str | None:
+        """按 provider ref 只读查询规范身份，不触发 provider 请求或创建身份."""
+        provider_key = str(provider or "").strip().lower()
+        external_key = str(external_id or "").strip()
+        if not provider_key or not external_key:
+            return None
+        if isinstance(media_type, ProviderMediaType):
+            type_value = None if media_type == ProviderMediaType.UNKNOWN else media_type.value
+        else:
+            raw_type = str(media_type or "").strip().lower()
+            type_value = raw_type if raw_type and raw_type != "unknown" else None
+        lookup = getattr(self._service, "find_identity_id", None)
+        if not callable(lookup):
+            return None
+        try:
+            found = lookup(provider_key, external_key, scope=scope, media_type=type_value)
+        except Exception as exc:  # noqa: BLE001 - 身份查询失败不影响识别兼容路径
+            log.debug(f"[MetadataGateway]查询规范身份失败 {provider_key}:{external_key}: {exc}")
+            return None
+        return found.strip() if isinstance(found, str) and found.strip() else None
+
     def search(
         self,
         *,
