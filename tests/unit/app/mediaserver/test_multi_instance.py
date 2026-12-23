@@ -201,3 +201,55 @@ def test_sync_only_clears_target_instance(lock_manager):
     assert kwargs["total_count"] == 1
     server.get_libraries.assert_called_once_with(2)
     server.get_items.assert_called_once_with("lib-demo", 2)
+
+
+def test_download_image_without_server_id_uses_configured_instances():
+    rows = [_row(1, "普通 Emby", default=True), _row(2, "FnOS", "fnos")]
+    server, _ = _server(rows)
+    clients = {1: MagicMock(), 2: MagicMock()}
+    clients[1].download_image.return_value = None
+    clients[2].download_image.return_value = b"cover"
+    url = "http://192.168.50.151:8003/v/api/v1/sys/img/cover.jpg"
+
+    with patch.object(
+        MediaServer,
+        "_MediaServer__get_server",
+        side_effect=lambda ctype, conf: clients[int(conf["host"].rsplit("-", 1)[1])],
+    ) as build:
+        assert server.download_image(url) == b"cover"
+
+    assert build.call_count == 2
+    clients[1].download_image.assert_called_once_with(url)
+    clients[2].download_image.assert_called_once_with(url)
+
+
+def test_download_image_with_server_id_uses_only_target_instance():
+    rows = [_row(1, "普通 Emby", default=True), _row(2, "FnOS", "fnos")]
+    server, _ = _server(rows)
+    clients = {1: MagicMock(), 2: MagicMock()}
+    clients[2].download_image.return_value = b"cover"
+    url = "http://192.168.50.151:8003/v/api/v1/sys/img/cover.jpg"
+
+    with patch.object(
+        MediaServer,
+        "_MediaServer__get_server",
+        side_effect=lambda ctype, conf: clients[int(conf["host"].rsplit("-", 1)[1])],
+    ) as build:
+        assert server.download_image(url, server_id=2) == b"cover"
+
+    assert build.call_count == 1
+    clients[1].download_image.assert_not_called()
+    clients[2].download_image.assert_called_once_with(url)
+
+
+def test_download_image_without_instances_falls_back_to_legacy_default():
+    server, _ = _server([])
+    legacy_client = MagicMock()
+    legacy_client.download_image.return_value = b"legacy-cover"
+    url = "http://192.168.50.151:8003/v/api/v1/sys/img/cover.jpg"
+
+    with patch.object(MediaServer, "_MediaServer__get_server", return_value=legacy_client) as build:
+        assert server.download_image(url) == b"legacy-cover"
+
+    build.assert_called_once()
+    legacy_client.download_image.assert_called_once_with(url)

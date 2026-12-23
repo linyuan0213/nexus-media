@@ -373,11 +373,11 @@ async def proxy_poster(url: str, mode: str = "face"):
 async def proxy_library_image(request: Request, img_url: str, server_id: int | None = None):
     """代理媒体库内网图片"""
     decoded_url = urllib.parse.unquote(img_url)
-    # 重新附加查询参数（如 Plex 的 X-Plex-Token）
-    if request.query_params:
+    # 重新附加上游查询参数；server_id 仅供代理选择实例，不能透传
+    upstream_query = [(key, value) for key, value in request.query_params.multi_items() if key != "server_id"]
+    if upstream_query:
         separator = "&" if "?" in decoded_url else "?"
-        query_string = str(request.query_params)
-        decoded_url += separator + query_string
+        decoded_url += separator + urllib.parse.urlencode(upstream_query)
     cache_path = get_cache_path("library", decoded_url)
     if "/v/api/v1/sys/img/" in decoded_url:
         ms = request.app.state.context.media_server
