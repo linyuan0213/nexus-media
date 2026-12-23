@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Integer, cast, func, or_
+from sqlalchemy.exc import IntegrityError
 
 import log
 from app.db.models.download import DOWNLOADHISTORY
@@ -33,34 +34,15 @@ class LifecycleRepository(BaseRepository):
 
     def get_in_library_statistics(self, days: int = 90) -> dict[str, dict[str, int]]:
         """按生命周期记录首次创建日统计，避免补扫/重扫把旧媒体算成今天新增."""
-        begin = (datetime.now() - timedelta(days=max(0, days))).strftime("%Y-%m-%d %H:%M:%S")
+        begin = datetime.now() - timedelta(days=max(0, days))
         with self.readonly() as db:
-            rows = (
-                db.query(
-                    func.substr(MediaLifecycle.CREATED_AT, 1, 10).label("date_str"),
-                    MediaLifecycle.MEDIA_TYPE,
-                    MediaLifecycle.IDENTITY_ID,
-                    MediaLifecycle.EPISODE,
-                    func.count("*").label("count"),
-                )
-                .filter(
-                    MediaLifecycle.STAGE == LifecycleStage.IN_LIBRARY.value,
-                    MediaLifecycle.STATUS == LifecycleStatus.SUCCEEDED.value,
-                    MediaLifecycle.CREATED_AT > begin,
-                )
-                .group_by(
-                    func.substr(MediaLifecycle.CREATED_AT, 1, 10),
-                    MediaLifecycle.MEDIA_TYPE,
-                    MediaLifecycle.IDENTITY_ID,
-                    MediaLifecycle.EPISODE,
-                )
-                .all()
-            )
+            rows = self._in_library_daily_query(db, begin).all()
         result: dict[str, dict[str, int]] = {}
-        for date_str, media_type, _identity_id, episode, count in rows:
-            if not date_str:
+        for date_value, media_type, _identity_id, episode, count in rows:
+            label = str(date_value or "")[:10]
+            if not label:
                 continue
-            entry = result.setdefault(str(date_str), {"movie": 0, "tv": 0, "anime": 0})
+            entry = result.setdefault(label, {"movie": 0, "tv": 0, "anime": 0})
             type_value = str(media_type or "").lower()
             if type_value in {"series", "tv"}:
                 if episode and int(episode) > 0:
@@ -72,58 +54,106 @@ class LifecycleRepository(BaseRepository):
                 entry["movie"] += 1
         return result
 
+    @staticmethod
+    def _in_library_daily_query(db, begin: datetime):
+        date_expr = func.date(MediaLifecycle.CREATED_AT)
+        return (
+            db.query(
+                date_expr.label("date_str"),
+                MediaLifecycle.MEDIA_TYPE,
+                MediaLifecycle.IDENTITY_ID,
+                MediaLifecycle.EPISODE,
+                func.count("*").label("count"),
+            )
+            .filter(
+                MediaLifecycle.STAGE == LifecycleStage.IN_LIBRARY.value,
+                MediaLifecycle.STATUS == LifecycleStatus.SUCCEEDED.value,
+                MediaLifecycle.CREATED_AT > begin,
+            )
+            .group_by(
+                date_expr,
+                MediaLifecycle.MEDIA_TYPE,
+                MediaLifecycle.IDENTITY_ID,
+                MediaLifecycle.EPISODE,
+            )
+        )
+
     def get_in_library_series_statistics(self, days: int = 30, media_type: str | None = None) -> list[tuple[str, int]]:
         """按生命周期记录首次创建日统计首次入库剧数（按身份去重）."""
         type_value = str(media_type or "tv").lower()
         types = {type_value}
         if type_value == "tv":
             types.add("series")
+        begin = datetime.now() - timedelta(days=max(0, days)) if days > 0 else None
         with self.readonly() as db:
-            first_seen = (
-                db.query(
-                    MediaLifecycle.IDENTITY_ID.label("identity_id"),
-                    func.min(func.substr(MediaLifecycle.CREATED_AT, 1, 10)).label("date_str"),
-                )
-                .filter(
-                    MediaLifecycle.STAGE == LifecycleStage.IN_LIBRARY.value,
-                    MediaLifecycle.STATUS == LifecycleStatus.SUCCEEDED.value,
-                    MediaLifecycle.MEDIA_TYPE.in_(sorted(types)),
-                    MediaLifecycle.EPISODE > 0,
-                    MediaLifecycle.IDENTITY_ID.isnot(None),
-                    MediaLifecycle.IDENTITY_ID != "",
-                )
-                .group_by(MediaLifecycle.IDENTITY_ID)
-                .subquery()
+            rows = self._in_library_series_query(db, begin, types=types).all()
+        counts: dict[str, int] = {}
+        for (created_at,) in rows:
+            label = created_at.date().isoformat() if isinstance(created_at, datetime) else str(created_at or "")[:10]
+            if not label:
+                continue
+            counts[label] = counts.get(label, 0) + 1
+        return sorted(counts.items())
+
+    @staticmethod
+    def _in_library_series_query(db, begin: datetime | None, *, types: set[str] | None = None):
+        media_types = sorted(types or {"tv", "series"})
+        first_seen = (
+            db.query(
+                MediaLifecycle.IDENTITY_ID.label("identity_id"),
+                func.min(MediaLifecycle.CREATED_AT).label("first_created_at"),
             )
-            query = db.query(first_seen.c.date_str, func.count())
-            if days > 0:
-                begin = (datetime.now() - timedelta(days=max(0, days))).strftime("%Y-%m-%d")
-                query = query.filter(first_seen.c.date_str > begin)
-            rows = query.group_by(first_seen.c.date_str).order_by(first_seen.c.date_str).all()
-            return [(str(date_str), int(count)) for date_str, count in rows]
+            .filter(
+                MediaLifecycle.STAGE == LifecycleStage.IN_LIBRARY.value,
+                MediaLifecycle.STATUS == LifecycleStatus.SUCCEEDED.value,
+                MediaLifecycle.MEDIA_TYPE.in_(media_types),
+                MediaLifecycle.EPISODE > 0,
+                MediaLifecycle.IDENTITY_ID.isnot(None),
+                MediaLifecycle.IDENTITY_ID != "",
+            )
+            .group_by(MediaLifecycle.IDENTITY_ID)
+            .subquery()
+        )
+        query = db.query(first_seen.c.first_created_at)
+        if begin is not None:
+            query = query.filter(first_seen.c.first_created_at > begin)
+        return query
 
     def record_event(
         self, event: MediaLifecycleEvent, snapshot: dict[str, Any], *, update_snapshot: bool = True
     ) -> bool:
         """幂等写入事件并更新当前快照；EVENT_KEY 已存在时返回 False."""
-        with self.session() as db:
-            exists = db.query(MediaLifecycleEvent).filter(MediaLifecycleEvent.EVENT_KEY == event.EVENT_KEY).first()
-            if exists is not None:
-                if update_snapshot:
-                    # 重复事件必须按首次发生时间修复快照；否则重启后的旧事件
-                    # 会被误判为新一轮流转，把已入库状态打回转移排队。
-                    repair_snapshot = dict(snapshot)
-                    repair_snapshot["LAST_EVENT_AT"] = exists.OCCURRED_AT
-                    self._apply_snapshot(db, exists, repair_snapshot)
-                db.commit()
-                return False
-            db.add(event)
-            if not update_snapshot:
-                db.commit()
-                return True
-            self._apply_snapshot(db, event, snapshot)
-            db.commit()
-            return True
+        for attempt in range(2):
+            with self.session() as db:
+                try:
+                    exists = (
+                        db.query(MediaLifecycleEvent).filter(MediaLifecycleEvent.EVENT_KEY == event.EVENT_KEY).first()
+                    )
+                    if exists is not None:
+                        if update_snapshot:
+                            # 重复事件必须按首次发生时间修复快照；否则重启后的旧事件
+                            # 会被误判为新一轮流转，把已入库状态打回转移排队。
+                            repair_snapshot = dict(snapshot)
+                            repair_snapshot["LAST_EVENT_AT"] = exists.OCCURRED_AT
+                            self._apply_snapshot(db, exists, repair_snapshot)
+                        db.commit()
+                        return False
+                    db.add(event)
+                    if not update_snapshot:
+                        db.commit()
+                        return True
+                    self._apply_snapshot(db, event, snapshot)
+                    db.commit()
+                    return True
+                except IntegrityError:
+                    db.rollback()
+                    if attempt >= 1:
+                        log.error(f"[Lifecycle]并发写入重试失败 identity={event.IDENTITY_ID} key={event.EVENT_KEY}")
+                        raise
+                    log.info(
+                        f"[Lifecycle]并发写入冲突，重试快照更新 identity={event.IDENTITY_ID} key={event.EVENT_KEY}"
+                    )
+        return False
 
     def _apply_snapshot(self, db, event: MediaLifecycleEvent, snapshot: dict[str, Any]) -> None:
         """按阶段单调推进快照；旧阶段事件只保留在时间线，不回退当前状态。"""
