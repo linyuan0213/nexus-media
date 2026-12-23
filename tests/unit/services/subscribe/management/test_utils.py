@@ -13,6 +13,15 @@ class TestParseRssDesc:
     def test_valid_json(self):
         assert parse_rss_desc('{"key": "value"}') == {"key": "value"}
 
+    def test_invalid_json_falls_back_to_empty_dict(self):
+        assert parse_rss_desc("普通剧情简介，包含 { 但不属于 JSON") == {}
+        assert parse_rss_desc("{") == {}
+
+    def test_non_object_json_falls_back_to_empty_dict(self):
+        assert parse_rss_desc('["site1"]') == {}
+        assert parse_rss_desc("123") == {}
+        assert parse_rss_desc(123) == {}
+
 
 class TestGenRssNote:
     def test_empty_media(self):

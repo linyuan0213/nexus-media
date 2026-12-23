@@ -277,18 +277,19 @@ class SubscribeQueryService:
             keyword = rss_movie.KEYWORD
             if keyword and str(keyword).startswith("content_id:"):
                 keyword = str(keyword).split(":", 1)[1]
-            if desc and desc.find("{") != -1:
-                desc = parse_rss_desc(desc)
-                rss_sites = desc.get("rss_sites")
-                search_sites = desc.get("search_sites")
-                over_edition = desc.get("over_edition") == "Y"
-                filter_restype = desc.get("restype")
-                filter_pix = desc.get("pix")
-                filter_team = desc.get("team")
-                filter_rule = desc.get("rule")
-                download_setting = ""
-                save_path = ""
-                fuzzy_match = not tmdbid
+            if isinstance(desc, str) and "{" in desc:
+                legacy_desc = parse_rss_desc(desc)
+                if legacy_desc:
+                    rss_sites = legacy_desc.get("rss_sites")
+                    search_sites = legacy_desc.get("search_sites")
+                    over_edition = legacy_desc.get("over_edition") == "Y"
+                    filter_restype = legacy_desc.get("restype")
+                    filter_pix = legacy_desc.get("pix")
+                    filter_team = legacy_desc.get("team")
+                    filter_rule = legacy_desc.get("rule")
+                    download_setting = ""
+                    save_path = ""
+                    fuzzy_match = not tmdbid
             if note:
                 note_info = parse_rss_desc(note)
             else:
@@ -403,22 +404,23 @@ class SubscribeQueryService:
             keyword = rss_tv.KEYWORD
             if keyword and str(keyword).startswith("content_id:"):
                 keyword = str(keyword).split(":", 1)[1]
-            if desc and desc.find("{") != -1:
-                desc = parse_rss_desc(desc)
-                rss_sites = desc.get("rss_sites")
-                search_sites = desc.get("search_sites")
-                over_edition = desc.get("over_edition") == "Y"
-                filter_restype = desc.get("restype")
-                filter_pix = desc.get("pix")
-                filter_team = desc.get("team")
-                filter_rule = desc.get("rule")
-                filter_include = desc.get("include")
-                filter_exclude = desc.get("exclude")
-                save_path = ""
-                download_setting = ""
-                total_ep = desc.get("total")
-                current_ep = desc.get("current")
-                fuzzy_match = not tmdbid
+            if isinstance(desc, str) and "{" in desc:
+                legacy_desc = parse_rss_desc(desc)
+                if legacy_desc:
+                    rss_sites = legacy_desc.get("rss_sites")
+                    search_sites = legacy_desc.get("search_sites")
+                    over_edition = legacy_desc.get("over_edition") == "Y"
+                    filter_restype = legacy_desc.get("restype")
+                    filter_pix = legacy_desc.get("pix")
+                    filter_team = legacy_desc.get("team")
+                    filter_rule = legacy_desc.get("rule")
+                    filter_include = legacy_desc.get("include")
+                    filter_exclude = legacy_desc.get("exclude")
+                    save_path = ""
+                    download_setting = ""
+                    total_ep = legacy_desc.get("total")
+                    current_ep = legacy_desc.get("current")
+                    fuzzy_match = not tmdbid
             if note:
                 note_info = parse_rss_desc(note)
             else:

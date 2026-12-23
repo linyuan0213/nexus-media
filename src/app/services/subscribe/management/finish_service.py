@@ -55,6 +55,17 @@ def _resolve_row_season(row: Any) -> int | None:
     return int(value) if value is not None else None
 
 
+def _subscription_note(row: Any) -> dict[str, Any]:
+    raw_note = getattr(row, "NOTE", None)
+    note = parse_rss_desc(raw_note) if isinstance(raw_note, str) and raw_note.strip() else {}
+    if note:
+        return note
+    desc = getattr(row, "DESC", None)
+    if isinstance(desc, str) and desc.lstrip().startswith("{"):
+        return parse_rss_desc(desc)
+    return {}
+
+
 def _record_subscription_completed(row: Any, rssid: int, media_type: str = "tv") -> None:
     identity_id = str(getattr(row, "IDENTITY_ID", "") or "")
     if not identity_id:
@@ -63,9 +74,8 @@ def _record_subscription_completed(row: Any, rssid: int, media_type: str = "tv")
     if profile == "anime":
         media_type = "anime"
     season = _resolve_row_season(row) or 0
-    desc = getattr(row, "DESC", "")
-    note = parse_rss_desc(desc) if isinstance(desc, str) and desc.strip() else {}
-    real_source = str(note.get("source_provider") or "").strip() if isinstance(note, dict) else ""
+    note = _subscription_note(row)
+    real_source = str(note.get("source_provider") or "").strip()
     try:
         LifecycleProjector().record_subscription_outcome(
             identity_id=identity_id,
