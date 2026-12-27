@@ -178,6 +178,24 @@ class TestEventBus:
         handler.assert_called_once()
         mock_queue.submit.assert_not_called()
 
+    def test_has_plugin_subscribers_delegates_to_bridge(self):
+        bridge = MagicMock()
+        bridge.has_subscribers.return_value = True
+        bus = EventBus(registry=EventHandlerRegistry(), bridge=bridge)
+
+        assert bus.has_plugin_subscribers("subtitle.download") is True
+        bridge.has_subscribers.assert_called_once_with("subtitle.download")
+
+
+class TestPluginBridge:
+    def test_has_subscribers_delegates_to_hook_system(self):
+        hook_system = MagicMock()
+        hook_system.has_subscribers.return_value = False
+        bridge = PluginBridge(hook_system=hook_system)
+
+        assert bridge.has_subscribers("subtitle.download") is False
+        hook_system.has_subscribers.assert_called_once_with("subtitle.download")
+
 
 class TestOnEventDecorator:
     def test_on_event_registration(self):
