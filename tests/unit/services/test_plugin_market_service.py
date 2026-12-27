@@ -2,6 +2,8 @@
 
 import ipaddress
 
+import pytest
+
 from app.services.plugin_market_service import MarketSource, PluginMarketService, PluginMarketStore
 
 
@@ -79,6 +81,79 @@ class TestSourceCrud:
         assert svc.list_sources()[0]["enabled"] is False
         assert svc.list_sources()[0]["auto_update"] is True
         assert svc.delete_source(sid) is True
+
+
+class TestProxyAndSSRF:
+    @staticmethod
+    def _clear_proxy_env(monkeypatch):
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+            monkeypatch.delenv(name, raising=False)
+
+    def test_fake_ip_allowed_with_configured_proxy(self, monkeypatch):
+        self._clear_proxy_env(monkeypatch)
+        monkeypatch.setattr(
+            "app.services.plugin_market_service.get_proxies",
+            lambda: {"https": "http://127.0.0.1:7890"},
+        )
+        svc = _service(resolver=lambda _host: ["198.18.1.10"])
+        added = svc.add_source("proxy", "https://raw.githubusercontent.com/org/repo/main/catalog.json")
+        assert added["url"].startswith("https://raw.githubusercontent.com/")
+
+    def test_fake_ip_allowed_with_environment_proxy(self, monkeypatch):
+        self._clear_proxy_env(monkeypatch)
+        monkeypatch.setattr("app.services.plugin_market_service.get_proxies", lambda: {})
+        monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
+
+        def _fail_resolver(_host):
+            raise AssertionError("存在环境代理时不应在本地解析 fake-ip")
+
+        svc = _service(resolver=_fail_resolver)
+        added = svc.add_source("env-proxy", "https://cdn.jsdelivr.net/gh/org/repo/catalog.json")
+        assert added["name"] == "env-proxy"
+
+    def test_fake_ip_still_blocked_without_proxy(self, monkeypatch):
+        self._clear_proxy_env(monkeypatch)
+        monkeypatch.setattr("app.services.plugin_market_service.get_proxies", lambda: {})
+        svc = _service(resolver=lambda _host: ["198.18.1.10"])
+        with pytest.raises(ValueError, match="内部网络"):
+            svc.add_source("fake-ip", "https://raw.githubusercontent.com/org/repo/main/catalog.json")
+
+    def test_literal_private_ip_still_blocked_with_proxy(self, monkeypatch):
+        self._clear_proxy_env(monkeypatch)
+        monkeypatch.setattr(
+            "app.services.plugin_market_service.get_proxies",
+            lambda: {"http": "http://127.0.0.1:7890"},
+        )
+        svc = _service()
+        with pytest.raises(ValueError, match="内部网络"):
+            svc.add_source("private", "http://192.168.1.10/catalog.json")
+        with pytest.raises(ValueError, match="内部网络"):
+            svc.add_source("loopback", "http://localhost:8080/catalog.json")
+
+    def test_default_http_requests_use_configured_proxy(self, monkeypatch):
+        calls = []
+
+        class _Response:
+            text = "catalog"
+            content = b"package"
+
+            @staticmethod
+            def raise_for_status():
+                return None
+
+        def _fake_get(url, **kwargs):
+            calls.append((url, kwargs))
+            return _Response()
+
+        monkeypatch.setattr(
+            "app.services.plugin_market_service.get_proxies",
+            lambda: {"https": "http://127.0.0.1:7890"},
+        )
+        monkeypatch.setattr("app.services.plugin_market_service.httpx.get", _fake_get)
+        svc = _service()
+        assert svc._default_http_get("https://plugins.example.com/catalog.json") == "catalog"
+        assert svc._default_http_get_bytes("https://plugins.example.com/plugin.zip") == b"package"
+        assert [call[1]["proxy"] for call in calls] == ["http://127.0.0.1:7890", "http://127.0.0.1:7890"]
 
 
 class TestCatalogSync:
