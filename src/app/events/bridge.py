@@ -19,3 +19,6 @@ class PluginBridge:
             self._hook_system.emit(event.event_type, payload)
         except Exception as e:
             log.debug(f"[PluginBridge] HookSystem 转发失败 {event.event_type}: {e}")
+
+    def has_subscribers(self, event_type: str) -> bool:
+        return bool(self._hook_system.has_subscribers(event_type))

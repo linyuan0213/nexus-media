@@ -68,3 +68,7 @@ class EventBus:
 
     def subscribe(self, event_type: str, handler, priority: int = 100) -> None:
         self._registry.subscribe(event_type, handler, priority)
+
+    def has_plugin_subscribers(self, event_type: str) -> bool:
+        """是否存在已启用插件订阅指定事件。"""
+        return self._bridge.has_subscribers(event_type)

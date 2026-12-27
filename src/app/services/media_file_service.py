@@ -246,6 +246,9 @@ class MediaFileService:
 
     def download_subtitle(self, path: str, name: str) -> None:
         """下载字幕，失败时抛出异常"""
+        has_plugin_subscribers = getattr(self._event_bus, "has_plugin_subscribers", None)
+        if callable(has_plugin_subscribers) and not has_plugin_subscribers(SUBTITLE_DOWNLOAD):
+            raise ServiceError("未检测到字幕下载插件，请先在插件市场安装并启用字幕插件")
         if self._metadata_gateway is None:
             raise ServiceError("元数据网关不可用")
         media = self._metadata_gateway.resolve_by_title(name)
@@ -260,8 +263,8 @@ class MediaFileService:
                 event_type=SUBTITLE_DOWNLOAD,
                 payload=SubtitleDownloadPayload(
                     media_info=media.to_dict(),
-                    file=os.path.splitext(path)[0],
-                    file_ext=os.path.splitext(name)[-1],
+                    file=path,
+                    file_ext=os.path.splitext(path)[-1],
                     bluray=False,
                 ),
             )

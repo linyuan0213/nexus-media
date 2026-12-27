@@ -121,6 +121,10 @@ class HookSystem:
         """列出所有已注册的事件名"""
         return list(self._handlers.keys())
 
+    def has_subscribers(self, event: str) -> bool:
+        """是否存在该事件的插件订阅者。"""
+        return any(self._handlers.get(event) or ())
+
     def list_subscriptions(self, plugin_id: str | None = None) -> list[dict]:
         """列出钩子订阅"""
         result = []

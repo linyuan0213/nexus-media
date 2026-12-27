@@ -6,6 +6,7 @@ HTTP 拉取经 http_get 注入（生产走应用 HttpClient，测试 mock），�
 
 import ipaddress
 import json
+import os
 import re
 import socket
 import time
@@ -20,6 +21,7 @@ import httpx
 import log
 from app.domain.plugin_market import MarketSource, PluginMarketStore
 from app.services.plugin_package_auditor import PluginPackageAuditor
+from app.utils.config_tools import get_proxies
 
 # 目录式市场索引（catalog.json）的最小必需字段
 _CATALOG_REQUIRED = ("market_version", "id", "plugins")
@@ -74,31 +76,75 @@ class PluginMarketService:
 
     # ------------------------------------------------------------ 工具
 
+    @staticmethod
+    def _is_blocked_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        return bool(
+            addr.is_private
+            or addr.is_loopback
+            or addr.is_link_local
+            or addr.is_multicast
+            or addr.is_reserved
+            or addr.is_unspecified
+            or addr == ipaddress.ip_address("169.254.169.254")
+            or addr == ipaddress.ip_address("169.254.169.253")
+        )
+
+    @staticmethod
+    def _has_http_proxy() -> bool:
+        """配置或环境存在 HTTP 代理时，目标域名由代理端解析。"""
+        try:
+            proxies = get_proxies()
+        except Exception as e:  # noqa: BLE001
+            log.debug(f"[PluginMarket]读取代理配置失败: {e}")
+            proxies = None
+        if isinstance(proxies, dict) and any(proxies.get(key) for key in ("http", "https")):
+            return True
+        env_names = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+        return any(os.environ.get(name) for name in env_names)
+
+    @staticmethod
+    def _configured_proxy_for(url: str) -> str | None:
+        try:
+            proxies = get_proxies()
+        except Exception as e:  # noqa: BLE001
+            log.debug(f"[PluginMarket]读取代理配置失败: {e}")
+            return None
+        if not isinstance(proxies, dict):
+            return None
+        scheme = urlparse(url).scheme
+        proxy = proxies.get(scheme) or proxies.get("http") or proxies.get("https")
+        return str(proxy) if proxy else None
+
     def _assert_public_http(self, url: str) -> None:
         """仅允许公网 http(s)，拒绝私网/回环/链路本地/元数据地址（防 SSRF）"""
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise ValueError(f"仅支持 http(s) 市场源 URL: {url}")
+        host = parsed.hostname.strip().strip("[]")
+        normalized_host = host.lower().rstrip(".")
+        if not self._allow_private and (
+            not normalized_host or normalized_host == "localhost" or normalized_host.endswith(".localhost")
+        ):
+            raise ValueError(f"市场源指向内部网络，已拒绝: {url}")
         try:
-            ips = self._resolver(parsed.hostname)
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            addr = None
+        if addr is not None:
+            if not self._allow_private and self._is_blocked_ip(addr):
+                raise ValueError(f"市场源指向内部网络，已拒绝: {url}")
+            return
+        if not self._allow_private and self._has_http_proxy():
+            return
+        try:
+            ips = self._resolver(host)
         except socket.gaierror as e:
             raise ValueError(f"市场源无法解析: {url}") from e
         if not ips:
             raise ValueError(f"市场源无法解析: {url}")
         for ip_text in ips:
             ip = ipaddress.ip_address(ip_text)
-            if self._allow_private:
-                continue
-            if (
-                ip.is_private
-                or ip.is_loopback
-                or ip.is_link_local
-                or ip.is_multicast
-                or ip.is_reserved
-                or ip.is_unspecified
-                or ip == ipaddress.ip_address("169.254.169.254")
-                or ip == ipaddress.ip_address("169.254.169.253")
-            ):
+            if not self._allow_private and self._is_blocked_ip(ip):
                 raise ValueError(f"市场源指向内部网络，已拒绝: {url}")
 
     @staticmethod
@@ -109,9 +155,16 @@ class PluginMarketService:
         return url
 
     def _default_http_get(self, url: str) -> str:
-        resp = httpx.get(self._fresh_url(url), timeout=30, follow_redirects=False)
+        resp = self._http_request(url, timeout=30)
         resp.raise_for_status()
         return resp.text
+
+    def _http_request(self, url: str, *, timeout: float) -> httpx.Response:
+        kwargs: dict[str, Any] = {"timeout": timeout, "follow_redirects": False}
+        proxy = self._configured_proxy_for(url)
+        if proxy:
+            kwargs["proxy"] = proxy
+        return httpx.get(self._fresh_url(url), **kwargs)
 
     @staticmethod
     def _validate_catalog(text: str) -> tuple[dict, list[dict]]:
@@ -335,7 +388,7 @@ class PluginMarketService:
     # ------------------------------------------------------------ 包审计（安装门禁）
 
     def _default_http_get_bytes(self, url: str) -> bytes:
-        resp = httpx.get(self._fresh_url(url), timeout=60, follow_redirects=False)
+        resp = self._http_request(url, timeout=60)
         resp.raise_for_status()
         return resp.content
 

@@ -51,6 +51,11 @@ class TestHookSystem:
         system.register("download.completed", "plugin1")
         assert len(system.list_subscriptions()) == 1
 
+    def test_has_subscribers(self, system):
+        assert system.has_subscribers("subtitle.download") is False
+        system.register("subtitle.download", "plugin1")
+        assert system.has_subscribers("subtitle.download") is True
+
     def test_unregister(self, system, mock_repo):
         system.register("download.completed", "plugin1")
         system.unregister("download.completed", "plugin1")

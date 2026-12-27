@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.core.exceptions import ResourceNotFoundError, ServiceError, ValidationError
+from app.events.constants import SUBTITLE_DOWNLOAD
 from app.services.media_file_service import MediaFileService
 
 
@@ -156,6 +157,38 @@ class TestDownloadPoster:
     def test_rejects_empty_args(self, service):
         assert service.download_poster("", "/tmp") is False
         assert service.download_poster("https://example.com/a.jpg", "") is False
+
+
+class TestDownloadSubtitle:
+    @staticmethod
+    def _setup_media(service):
+        media = MagicMock()
+        media.provider_data = {"id": 1}
+        media.imdb_id = "tt1000001"
+        media.to_dict.return_value = {"id": 1, "title": "Home Alone"}
+        gateway = MagicMock()
+        gateway.resolve_by_title.return_value = media
+        service._metadata_gateway = gateway
+        service._event_bus.has_plugin_subscribers.return_value = True
+        return media
+
+    def test_publishes_full_video_path_and_extension(self, service):
+        media = self._setup_media(service)
+        path = "/media/library/Home.Alone.1990.1080p.mkv"
+        service.download_subtitle(path, "Home.Alone.1990.1080p")
+
+        service._event_bus.has_plugin_subscribers.assert_called_once_with(SUBTITLE_DOWNLOAD)
+        event = service._event_bus.publish.call_args.args[0]
+        assert event.event_type == SUBTITLE_DOWNLOAD
+        assert event.payload.file == path
+        assert event.payload.file_ext == ".mkv"
+        assert event.payload.media_info == media.to_dict.return_value
+
+    def test_requires_subtitle_plugin_subscriber(self, service):
+        service._event_bus.has_plugin_subscribers.return_value = False
+        with pytest.raises(ServiceError, match="字幕.*插件"):
+            service.download_subtitle("/media/library/movie.mkv", "movie.mkv")
+        service._event_bus.publish.assert_not_called()
 
 
 class TestScrapMediaPaths:
