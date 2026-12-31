@@ -2,8 +2,8 @@
 
 ## 镜像特点
 
-- 基于 Debian（`python:3.15-slim-trixie`）
-- 源码运行最低 Python 3.15
+- 基于 Debian（`python:3.14-slim-trixie`）
+- 源码运行最低 Python 3.14
 - 支持 amd64 / arm64 架构
 - 内嵌 nginx 反代，后端容器统一 **8080** 端口对外（内部服务监听 3000）
 - 非 root 用户运行（nexus:nexus，默认 UID/GID 1000，可用 PUID/PGID 覆盖）
