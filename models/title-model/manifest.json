@@ -1,0 +1,15 @@
+{
+  "base_model_dir": "artifacts/minilm-v10/model",
+  "opset": 14,
+  "artifacts": {
+    "model.onnx": {
+      "bytes": 108998653,
+      "sha256": "db104037d592621010f490503a4304eed00cf1972ca897c578d34892c97db090"
+    },
+    "model.int8.onnx": {
+      "bytes": 27879190,
+      "sha256": "e51136bc99fb253260ddd45f5b432af673b04f668a2b2b09abe132f535596744"
+    }
+  },
+  "version": "nexus-title-model-v10"
+}

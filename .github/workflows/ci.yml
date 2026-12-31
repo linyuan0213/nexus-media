@@ -7,6 +7,9 @@ on:
     branches: [dev, master]
   workflow_call:
 
+env:
+  PYTHON_VERSION: "3.14.6"
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -20,9 +23,9 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.15.2"
+          python-version: ${{ env.PYTHON_VERSION }}
       - name: Sync dependencies
-        run: uv sync --dev
+        run: uv sync --dev --locked
       - name: Ruff check
         run: uv run ruff check .
 
@@ -38,13 +41,13 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.15.2"
+          python-version: ${{ env.PYTHON_VERSION }}
       - name: Sync dependencies
-        run: uv sync --dev
+        run: uv sync --dev --locked
       - name: Install plugin dependencies
         run: uv pip install lark-oapi slack-bolt "dingtalk-stream>=0.24.1"
       - name: Pyright
-        run: uv run pyright tests/
+        run: uv run --no-sync pyright src/ tests/
 
   test:
     runs-on: ubuntu-latest
@@ -58,9 +61,9 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.15.2"
+          python-version: ${{ env.PYTHON_VERSION }}
       - name: Sync dependencies
-        run: uv sync --dev
+        run: uv sync --dev --locked
       - name: Install plugin dependencies
         run: uv pip install lark-oapi slack-bolt "dingtalk-stream>=0.24.1"
       - name: Prepare config
@@ -73,4 +76,4 @@ jobs:
             rmt_tmdbkey: 'dummy'
           EOF
       - name: Run tests with coverage
-        run: uv run pytest tests/ -v --cov=app --cov-report=term-missing
+        run: uv run --no-sync pytest tests/ -v --cov=app --cov-report=term-missing

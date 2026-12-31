@@ -1,0 +1,52 @@
+{
+  "_name_or_path": "artifacts/minilm-v9/model",
+  "architectures": [
+    "BertForTokenClassification"
+  ],
+  "attention_probs_dropout_prob": 0.1,
+  "classifier_dropout": null,
+  "hidden_act": "gelu",
+  "hidden_dropout_prob": 0.1,
+  "hidden_size": 384,
+  "id2label": {
+    "0": "O",
+    "1": "B-TITLE",
+    "2": "I-TITLE",
+    "3": "B-YEAR",
+    "4": "I-YEAR",
+    "5": "B-SEASON",
+    "6": "I-SEASON",
+    "7": "B-EPISODE",
+    "8": "I-EPISODE",
+    "9": "B-RELEASE_GROUP",
+    "10": "I-RELEASE_GROUP"
+  },
+  "initializer_range": 0.02,
+  "intermediate_size": 1536,
+  "label2id": {
+    "B-EPISODE": 7,
+    "B-RELEASE_GROUP": 9,
+    "B-SEASON": 5,
+    "B-TITLE": 1,
+    "B-YEAR": 3,
+    "I-EPISODE": 8,
+    "I-RELEASE_GROUP": 10,
+    "I-SEASON": 6,
+    "I-TITLE": 2,
+    "I-YEAR": 4,
+    "O": 0
+  },
+  "layer_norm_eps": 1e-12,
+  "max_position_embeddings": 512,
+  "model_type": "bert",
+  "num_attention_heads": 12,
+  "num_hidden_layers": 12,
+  "pad_token_id": 0,
+  "position_embedding_type": "absolute",
+  "tokenizer_class": "XLMRobertaTokenizer",
+  "torch_dtype": "float32",
+  "transformers_version": "4.46.3",
+  "type_vocab_size": 2,
+  "use_cache": true,
+  "vocab_size": 14783
+}
