@@ -171,3 +171,66 @@ def test_anchor_fast_path_parses_filename_season_episode(monkeypatch):
     assert info.anchor_provider == "bangumi"
     assert info.anchor_external_id == "486347"
     assert info.identity_id == "identity-bgm"
+
+
+def test_anchor_fast_path_prefers_filename_episode_over_download_record(monkeypatch):
+    """多集下载记录只保存起始集号时，E10 文件名不能被记录中的 E09 覆盖."""
+    svc = FileTransferService.__new__(FileTransferService)
+    svc._metadata_gateway = None
+    resolver = MagicMock()
+    resolver.resolve.return_value = SimpleNamespace(series_key="series-key", title="美顺与长生")
+    monkeypatch.setattr(
+        "app.services.transfer.filetransfer_service.SeriesService",
+        MagicMock(return_value=resolver),
+    )
+    record = SimpleNamespace(
+        TYPE="tv",
+        CONTENT_PROFILE="default",
+        TITLE="美顺与长生",
+        YEAR="2026",
+        ANCHOR_PROVIDER="douban",
+        ANCHOR_EXTERNAL_ID="36640248",
+        IDENTITY_ID="identity-douban",
+        TOTAL=None,
+    )
+    path = (
+        "/down/影视/Download/电视剧/美顺与长生.Mei.Shun.Yu.Chang.Sheng.S01.2026.1080p.MGTV.WEB-DL.H.264.AAC.2.0-LongWeb/"
+        "美顺与长生.Mei.Shun.Yu.Chang.Sheng.S01E10.2026.1080p.MGTV.WEB-DL.H.264.AAC.2.0-LongWeb.mkv"
+    )
+
+    info = svc._media_info_from_anchor_record(record, path, 1, 9)
+
+    assert info is not None
+    assert info.begin_season == 1
+    assert info.begin_episode == 10
+    assert info.end_episode == 10
+
+
+def test_anchor_fast_path_uses_record_episode_when_filename_has_none(monkeypatch):
+    """文件名没有集号时，仍使用下载记录中的季集兜底."""
+    svc = FileTransferService.__new__(FileTransferService)
+    svc._metadata_gateway = None
+    resolver = MagicMock()
+    resolver.resolve.return_value = SimpleNamespace(series_key="series-key", title="美顺与长生")
+    monkeypatch.setattr(
+        "app.services.transfer.filetransfer_service.SeriesService",
+        MagicMock(return_value=resolver),
+    )
+    record = SimpleNamespace(
+        TYPE="tv",
+        CONTENT_PROFILE="default",
+        TITLE="美顺与长生",
+        YEAR="2026",
+        ANCHOR_PROVIDER="douban",
+        ANCHOR_EXTERNAL_ID="36640248",
+        IDENTITY_ID="identity-douban",
+        TOTAL=None,
+    )
+    path = "/down/影视/link/tv/国产剧/美顺与长生 (2026)/Season 1/美顺与长生.mkv"
+
+    info = svc._media_info_from_anchor_record(record, path, 1, 9)
+
+    assert info is not None
+    assert info.begin_season == 1
+    assert info.begin_episode == 9
+    assert info.end_episode == 9
