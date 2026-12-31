@@ -7,6 +7,7 @@ import json
 import os
 import re
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import onnxruntime as ort
@@ -407,7 +408,8 @@ class TitleParser:
         feeds = {"input_ids": input_ids, "attention_mask": attention_mask}
         if "token_type_ids" in self._input_names:
             feeds["token_type_ids"] = np.zeros_like(input_ids)
-        logits = self._session.run(None, feeds)[0][0]
+        output = self._session.run(None, feeds)[0]
+        logits = cast(np.ndarray, output)[0]
         logits = logits - logits.max(axis=-1, keepdims=True)
         exp = np.exp(logits)
         probs = exp / exp.sum(axis=-1, keepdims=True)
