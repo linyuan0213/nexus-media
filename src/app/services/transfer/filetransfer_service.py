@@ -737,6 +737,7 @@ class FileTransferService:
             fallback_season = season if season is not None else dl_season
             fallback_ep = fallback_episode if fallback_episode is not None else dl_episode
             if fallback_season is not None or fallback_ep is not None:
+                fallback_applied = False
                 for _path, _info in medias.items():
                     if (
                         fallback_season is not None
@@ -744,9 +745,12 @@ class FileTransferService:
                         and _info.type != ProviderMediaType.MOVIE
                     ):
                         _info.begin_season = fallback_season
+                        fallback_applied = True
                     if fallback_ep is not None and _info.begin_episode is None:
                         _info.begin_episode = fallback_ep
-                log.info(f"[Rmt]按订阅/下载记录补齐季集: S{fallback_season or '-'}E{fallback_ep or '-'}")
+                        fallback_applied = True
+                if fallback_applied:
+                    log.info(f"[Rmt]按订阅/下载记录补齐季集: S{fallback_season or '-'}E{fallback_ep or '-'}")
 
             self.progress.update(ptype=ProgressKey.FileTransfer, text=f"共 {len(medias)} 个文件需要处理...")
 
@@ -1380,26 +1384,27 @@ class FileTransferService:
         parsed_season = None
         parsed_episode = None
         parsed_end_episode = None
-        if season is None or episode is None:
-            try:
-                parsed = meta_info_fn(os.path.basename(path))
-            except Exception as exc:  # noqa: BLE001 - 文件名季集解析失败仍保留锚点信息
-                log.debug(f"[Rmt]锚点记录解析文件名季集失败: {exc}")
-            else:
-                parsed_season = parsed.begin_season
-                parsed_episode = parsed.begin_episode
-                parsed_end_episode = parsed.end_episode
-        if season is None:
+        try:
+            parsed = meta_info_fn(os.path.basename(path))
+        except Exception as exc:  # noqa: BLE001 - 文件名季集解析失败仍保留锚点信息
+            log.debug(f"[Rmt]锚点记录解析文件名季集失败: {exc}")
+        else:
+            parsed_season = parsed.begin_season
+            parsed_episode = parsed.begin_episode
+            parsed_end_episode = parsed.end_episode
+        # 多集下载任务的历史记录只有一个起始集号，单文件仍应以文件名为准。
+        if parsed_season is not None:
             season = parsed_season
-        if episode is None:
+        if parsed_episode is not None:
             episode = parsed_episode
         if season:
             info.begin_season = int(season)
             if episode:
                 info.begin_episode = int(episode)
-                end_episode = (
-                    int(parsed_end_episode) if parsed_end_episode and parsed_episode == episode else int(episode)
-                )
+                if parsed_end_episode is not None and parsed_episode == episode:
+                    end_episode = int(parsed_end_episode)
+                else:
+                    end_episode = int(episode)
                 info.end_episode = end_episode
         return info
 
