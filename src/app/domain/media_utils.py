@@ -4,7 +4,25 @@
 纯逻辑、无状态，不依赖服务层。
 """
 
+import re
+
 from app.domain.media_types import ProviderMediaType
+
+_MEDIA_FILE_EXT_RE = re.compile(
+    r"\.(?:mkv|mp4|avi|ts|m2ts|mov|wmv|flv|rmvb|iso|img|strm)$",
+    re.IGNORECASE,
+)
+_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def is_media_path(value: str) -> bool:
+    """判断输入是否像媒体文件路径，避免把片名中的 `` / `` 误当目录分隔符."""
+    text = str(value or "")
+    if not text:
+        return False
+    return bool(
+        text.startswith(("/", "\\")) or _WINDOWS_DRIVE_RE.match(text) or "\\" in text or _MEDIA_FILE_EXT_RE.search(text)
+    )
 
 
 def _subscribe_id(subscribe, mtype, title: str, year, tmdbid):

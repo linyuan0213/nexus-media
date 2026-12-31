@@ -4,6 +4,7 @@ import regex as re
 
 import log
 from app.domain.media_types import ProviderMediaType
+from app.domain.media_utils import is_media_path
 from app.domain.word_processor import get_words_info, process_title
 from app.media.metadata.parsing import ParserChain
 from app.media.metadata.registry import MetadataRegistry
@@ -22,17 +23,7 @@ def meta_info(
     if title:
         # 路径 → 取文件名；裸数字文件名(1.mp4) → 父目录作标题
         # 区分真路径（含目录层级）和标题中的 " / " 分隔符
-        is_path = bool(
-            title.startswith(("/", "\\"))
-            or re.match(r"^[A-Za-z]:[\\/]", title)
-            or "\\" in title
-            or re.search(
-                r"\.(?:mkv|mp4|avi|ts|m2ts|mov|wmv|flv|rmvb|iso|img|strm)$",
-                title,
-                re.IGNORECASE,
-            )
-        )
-        if is_path:
+        if is_media_path(title):
             parent = os.path.basename(os.path.dirname(title)).strip()
             title = os.path.basename(title)
             if parent and re.fullmatch(r"\d+\.\w+", title, re.IGNORECASE):

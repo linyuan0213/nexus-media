@@ -11,6 +11,7 @@ from app.core.constants import ANIME_GENREIDS
 from app.core.settings import settings
 from app.domain.enums import IdentifyStatus, MatchMode
 from app.domain.media_types import ProviderMediaType
+from app.domain.media_utils import is_media_path
 from app.domain.validators.media_title import is_valid_media_title
 from app.domain.word_processor import get_words_info, process_title
 from app.infrastructure.http.exceptions import HttpRateLimitError
@@ -268,7 +269,7 @@ class MediaService:
 
         # 1. Parser: 文件名解析（Regex 失败时 fallback 到 LLM）
         # 全路径 → 提取文件名，父目录作为兜底上下文
-        if isinstance(title, str) and ("/" in title or "\\" in title):
+        if isinstance(title, str) and is_media_path(title):
             parent = os.path.basename(os.path.dirname(title)).strip()
             title = os.path.basename(title)
             if parent and parent not in (".", "/", "") and not subtitle:
