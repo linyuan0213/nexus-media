@@ -23,8 +23,10 @@ from app.media.models import MediaInfo
 from app.media.parser.base import BaseParser, ParserResult
 from app.media.parser.episode_mapper import EpisodeMapper
 from app.media.parser.regex import RegexParser
+from app.media.parser.title_model import TitleModelParser
 from app.storage.backends.base import StorageBackend
 from app.utils import EpisodeFormat, PathUtils, StringUtils
+from title_model_runner.runner import OnnxTitleModelRunner
 
 
 def _promote_tmdb_anime_type(info) -> None:
@@ -92,6 +94,13 @@ class MediaService:
         if cfg.get("enabled") and cfg.get("media_recognizer_enabled"):
             if self._llm_parser and self._llm_parser.ready:
                 return self._llm_parser
+        media_cfg = settings.get("media") or {}
+        if media_cfg.get("title_model_enabled", True):
+            runner = OnnxTitleModelRunner()
+            if runner.available:
+                log.info("[MediaService]启用本地标题识别模型")
+                return TitleModelParser(runner=runner)
+            log.debug("[MediaService]标题模型运行环境不存在，回退规则解析器")
         return RegexParser()
 
     def _attach_provider_identity(self, info: MediaInfo, *, provider: str, external_id: str | int | None) -> None:

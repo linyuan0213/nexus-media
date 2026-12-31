@@ -170,6 +170,7 @@ class MediaConfig(BaseModel):
     metadata_default_policy: str = "tmdb_primary"
     metadata_policy_by_profile: dict[str, str] = Field(default_factory=dict)
     episode_mapping_enabled: bool = True
+    title_model_enabled: bool = True
 
 
 class PtConfig(BaseModel):

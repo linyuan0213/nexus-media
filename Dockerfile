@@ -1,7 +1,7 @@
 # Nexus Media 后端 Dockerfile
 # 纯后端构建，前端由独立服务提供
 
-FROM python:3.15-slim-trixie AS builder
+FROM python:3.14-slim-trixie AS builder
 
 # Install uv
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
@@ -25,7 +25,7 @@ RUN uv venv .venv \
     && uv sync --frozen --no-cache --no-install-package nexus-media
 
 # ==================== 运行时 ====================
-FROM python:3.15-slim-trixie
+FROM python:3.14-slim-trixie
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
