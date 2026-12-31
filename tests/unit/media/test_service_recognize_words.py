@@ -1,7 +1,10 @@
 """回归测试：自定义识别词（屏蔽 / 替换 / 集偏移）在转移识别路径生效"""
 
+from unittest.mock import MagicMock
+
 import pytest
 
+from app.domain.media_utils import is_media_path
 from app.domain.word_processor import process_title, set_words_info
 from app.media.parser.regex import RegexParser
 from app.media.service import MediaService
@@ -29,12 +32,29 @@ _REPLACE = {
 }
 
 _TITLE = "The.Boys.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv"
+_MULTILINGUAL_TITLE = (
+    "【喵萌奶茶屋】★10月新番★[学生会也有洞 / Seitokai ni mo Ana wa Aru!][01-12][1080p][繁日双语][4.3GB]"
+)
 
 
 def _word(**overrides):
     fields = dict(_IGNORE)
     fields.update(overrides)
     return type("CustomWord", (object,), fields)()
+
+
+def _identify_service() -> MediaService:
+    svc = MediaService.__new__(MediaService)
+    svc._parser = RegexParser()
+    svc._llm_parser = MagicMock(ready=False)
+    svc._lookup = MagicMock()
+    svc._lookup.lookup.return_value = None
+    svc._lookup.client.redis_cache.get_media.return_value = None
+    svc._metadata_gateway = None
+    svc._search_tmdbweb = False
+    svc._search_keyword = None
+    svc._episode_mapping_enabled = False
+    return svc
 
 
 @pytest.fixture
@@ -129,6 +149,37 @@ def test_fill_episode_from_parent_does_not_override_existing():
     )
     assert parsed.season == 1
     assert parsed.episode == 7
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "/downloads/Show.S01E01.mkv",
+        "downloads/Show.S01E01.mkv",
+        r"C:\downloads\Show.S01E01.mkv",
+        r"\\server\share\Show.S01E01.mkv",
+    ],
+)
+def test_media_path_detection_accepts_real_paths(value):
+    assert is_media_path(value)
+
+
+def test_identify_keeps_multilingual_slash_title(no_words):
+    """片名中的 ` / ` 多语言分隔符不能被当作文件路径拆分."""
+    assert not is_media_path(_MULTILINGUAL_TITLE)
+    svc = _identify_service()
+
+    info = svc.identify(_MULTILINGUAL_TITLE, strict=False, cache=False)
+
+    assert info is not None
+    assert info.cn_name == "学生会也有洞"
+    assert info.en_name is not None
+    assert info.en_name.casefold() == "seitokai ni mo ana wa aru!"
+    assert info.begin_episode == 1
+    assert info.end_episode == 12
+    assert info.resource_team == "喵萌奶茶屋"
+    assert info.resource_pix == "1080p"
+    assert info.org_string == _MULTILINGUAL_TITLE
 
 
 def test_fill_episode_from_parent_no_episode_anywhere():
