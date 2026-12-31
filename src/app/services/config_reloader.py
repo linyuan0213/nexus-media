@@ -43,6 +43,7 @@ class ConfigReloader:
         self._version = 0
         self._agent_snapshot: dict | None = None
         self._media_snapshot: dict | None = None
+        self._media_parser_snapshot: bool | None = None
         self._scheduler_snapshot: dict | None = None
         self._queue_snapshot: dict = settings.get("queue") or {}
         self._register_defaults()
@@ -53,6 +54,7 @@ class ConfigReloader:
         self.register("tmdb_client", self.PRIORITY_INFRA, factory=self._reset_tmdb_client)
         self.register("task_queues", self.PRIORITY_INFRA + 1, factory=self._reload_task_queues)
         self.register_media_server()
+        self.register_media_parser()
         self.register_agent_rag()
         self.register_scheduler_jobs()
 
@@ -108,6 +110,25 @@ class ConfigReloader:
     @staticmethod
     def _media_cfg_snapshot() -> dict:
         return settings.get("media") or {}
+
+    def register_media_parser(self) -> None:
+        """标题模型开关变化时重建 MediaService 解析器。"""
+        self._media_parser_snapshot = self._title_model_enabled()
+        self.register("media_parser", self.PRIORITY_MEDIA + 1, factory=self._reload_media_parser)
+
+    def _reload_media_parser(self) -> None:
+        current = self._title_model_enabled()
+        if current == self._media_parser_snapshot:
+            return
+        media_service = getattr(self._context, "media_service", None)
+        if media_service is not None:
+            media_service.reload_parser()
+        self._media_parser_snapshot = current
+        log.info(f"[ConfigReloader]标题识别模型已切换: {'启用' if current else '关闭'}")
+
+    @staticmethod
+    def _title_model_enabled() -> bool:
+        return bool((settings.get("media") or {}).get("title_model_enabled", True))
 
     def register_agent_rag(self) -> None:
         """agent 配置变更时刷新 Provider 并重建 RAG + 工具层（快照对比，避免无关配置触发）。"""
