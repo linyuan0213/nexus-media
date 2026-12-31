@@ -1,4 +1,5 @@
 """标签体系与 BIO 解码."""
+
 from __future__ import annotations
 
 LABELS = [

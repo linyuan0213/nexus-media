@@ -2,6 +2,7 @@
 
 仅用于数据生成，不是线上推理路径；正则可以覆盖的高置信度字段继续保留给规则。
 """
+
 from __future__ import annotations
 
 import re
@@ -27,11 +28,56 @@ EPISODE_RES = [
 GROUP_PREFIX_RE = re.compile(r"^\s*[\[【]([A-Za-z0-9][A-Za-z0-9 _.\-]{0,30}?)[\]】]")
 GROUP_SUFFIX_RE = re.compile(r"-([A-Za-z0-9][A-Za-z0-9_.@]{1,30})\s*$")
 NON_GROUP_SUFFIXES = {
-    "dl", "rip", "web", "web-dl", "webrip", "bluray", "bdrip", "hdtv", "hd", "x264", "x265",
-    "h264", "h265", "hevc", "avc", "aac", "aac2.0", "ac3", "ddp", "eac3", "dts", "flac",
-    "mp4", "mkv", "avi", "ts", "m2ts", "cht", "chs", "big5", "gb", "baha", "nf", "amzn",
-    "dsnp", "hbo", "hulu", "tx", "iqiyi", "youku", "mgtv", "hdr", "hdr10", "dv", "sdr",
-    "uhd", "4k", "8k", "complete", "atmos",
+    "dl",
+    "rip",
+    "web",
+    "web-dl",
+    "webrip",
+    "bluray",
+    "bdrip",
+    "hdtv",
+    "hd",
+    "x264",
+    "x265",
+    "h264",
+    "h265",
+    "hevc",
+    "avc",
+    "aac",
+    "aac2.0",
+    "ac3",
+    "ddp",
+    "eac3",
+    "dts",
+    "flac",
+    "mp4",
+    "mkv",
+    "avi",
+    "ts",
+    "m2ts",
+    "cht",
+    "chs",
+    "big5",
+    "gb",
+    "baha",
+    "nf",
+    "amzn",
+    "dsnp",
+    "hbo",
+    "hulu",
+    "tx",
+    "iqiyi",
+    "youku",
+    "mgtv",
+    "hdr",
+    "hdr10",
+    "dv",
+    "sdr",
+    "uhd",
+    "4k",
+    "8k",
+    "complete",
+    "atmos",
 }
 TECH_TOKENS_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:\d{3,4}p|\d{3,4}i|8K|4K|UHD|WEB-DL|WEBRip|BluRay|BDRip|HDTV|HDR10\+?|HDR|DV|SDR|"
