@@ -103,6 +103,10 @@ class MediaService:
             log.debug("[MediaService]标题模型运行环境不存在，回退规则解析器")
         return RegexParser()
 
+    def reload_parser(self) -> None:
+        """按最新媒体配置重建解析器，支持标题模型开关热切换。"""
+        self._parser = self._build_parser()
+
     def _attach_provider_identity(self, info: MediaInfo, *, provider: str, external_id: str | int | None) -> None:
         """识别结果保留 provider ref，并补齐已存在的规范 identity_id."""
         provider_key = str(provider or "").strip().lower()
