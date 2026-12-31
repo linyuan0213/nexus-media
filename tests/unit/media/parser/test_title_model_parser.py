@@ -8,10 +8,7 @@ from app.domain.media_types import ProviderMediaType
 from app.media.parser.title_model import TitleModelParser
 from title_model_runner.runner import OnnxTitleModelRunner, TitleModelRunner
 
-SAMPLE = (
-    "[LoliHouse] 青之箱 第二季 / アオのハコ Season 2 / Ao no Hako - 07 "
-    "[WebRip 1080p HEVC-10bit AAC][简繁内封字幕]"
-)
+SAMPLE = "[LoliHouse] 青之箱 第二季 / アオのハコ Season 2 / Ao no Hako - 07 [WebRip 1080p HEVC-10bit AAC][简繁内封字幕]"
 
 
 class _FakeWorker:
@@ -91,6 +88,46 @@ def test_fallback_to_regex_when_model_returns_none():
     assert parsed is not None
     assert parsed.title_cn or parsed.title_en
     assert parsed.episode == 7
+
+
+def test_merge_fills_missing_title_language_from_regex():
+    data = _model_result()
+    data["title_variants"] = [
+        {"text": "青之箱 第二季", "language": "zh-Hans"},
+        {"text": "アオのハコ Season 2", "language": "ja"},
+    ]
+    parser = TitleModelParser(runner=cast(TitleModelRunner, _FakeWorker(data)), regex_parser=None)
+    parsed = parser.parse(SAMPLE)
+    assert parsed is not None
+    assert parsed.title_cn == "青之箱 第二季"
+    assert parsed.title_en is not None
+    assert parsed.title_en.lower() == "ao no hako"
+
+
+def test_low_confidence_model_episode_keeps_regex_episode():
+    data = {
+        "title_variants": [{"text": "One Piece"}],
+        "episode_ranges": [{"start": 11, "end": 11}],
+        "release_group": "SubsPlease",
+        "field_meta": {
+            "title": {"source": "model", "confidence": 0.95},
+            "episode": {"source": "model", "confidence": 0.43},
+            "release_group": {"source": "model", "confidence": 1.0},
+        },
+    }
+    parser = TitleModelParser(runner=cast(TitleModelRunner, _FakeWorker(data)), regex_parser=None)
+    parsed = parser.parse("[SubsPlease] One Piece - 1123 (1080p) [ABCDEF12].mkv")
+    assert parsed is not None
+    assert parsed.episode == 1123
+
+
+def test_high_confidence_model_episode_overrides_regex_episode():
+    data = _model_result()
+    data["episode_ranges"] = [{"start": 8, "end": 8}]
+    parser = TitleModelParser(runner=cast(TitleModelRunner, _FakeWorker(data)), regex_parser=None)
+    parsed = parser.parse("[LoliHouse] 青之箱 第二季 - 07 [1080p]")
+    assert parsed is not None
+    assert parsed.episode == 8
 
 
 def test_batch_merge():

@@ -11,6 +11,7 @@ from app.media.parser.regex import RegexParser
 from title_model_runner.runner import OnnxTitleModelRunner, TitleModelRunner
 
 _LOCALIZED_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+_MODEL_FIELD_MIN_CONFIDENCE = 0.6
 
 
 def _clean_variant(text: str) -> str:
@@ -74,26 +75,43 @@ class TitleModelParser(BaseParser):
                 variants.append(text)
         title_cn = next((text for text in variants if _has_localized(text)), None)
         title_en = next((text for text in variants if not _has_localized(text)), None)
-        if title_cn is None and title_en is None and base is not None:
-            return base.title_cn, base.title_en
-        if title_cn is None and title_en is None and variants:
-            title_cn = variants[0]
+        if base is not None:
+            title_cn = title_cn or base.title_cn
+            title_en = title_en or base.title_en
         return title_cn, title_en
 
     @staticmethod
-    def _model_confidence(data: dict[str, Any]) -> float | None:
+    def _model_field_confidence(data: dict[str, Any], field: str) -> float | None:
         meta = data.get("field_meta") or {}
-        values: list[float] = []
-        for key in ("title", "year", "episode", "release_group"):
-            item = meta.get(key)
-            if not isinstance(item, dict) or item.get("source") != "model":
-                continue
-            confidence = item.get("confidence")
-            if isinstance(confidence, (int, float)):
-                values.append(float(confidence))
-        if not values:
+        item = meta.get(field)
+        if not isinstance(item, dict) or item.get("source") != "model":
             return None
-        return max(0.0, min(1.0, min(values)))
+        confidence = item.get("confidence")
+        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+            return None
+        return max(0.0, min(1.0, float(confidence)))
+
+    @classmethod
+    def _model_confidence(cls, data: dict[str, Any]) -> float | None:
+        values = [
+            confidence
+            for field in ("title", "year", "season", "episode", "release_group")
+            if (confidence := cls._model_field_confidence(data, field)) is not None
+        ]
+        return min(values) if values else None
+
+    @classmethod
+    def _use_model_value(cls, data: dict[str, Any], field: str, model_value: Any, base_value: Any) -> bool:
+        if model_value is None:
+            return False
+        if base_value is None:
+            return True
+        confidence = cls._model_field_confidence(data, field)
+        return confidence is None or confidence >= _MODEL_FIELD_MIN_CONFIDENCE
+
+    @classmethod
+    def _prefer_model_value(cls, data: dict[str, Any], field: str, model_value: Any, base_value: Any) -> Any:
+        return model_value if cls._use_model_value(data, field, model_value, base_value) else base_value
 
     @classmethod
     def _merge(cls, title: str, data: dict[str, Any], base: ParserResult | None) -> ParserResult | None:
@@ -101,23 +119,43 @@ class TitleModelParser(BaseParser):
         if base is None and title_cn is None and title_en is None:
             return None
         years = data.get("year")
-        year = str(years) if years else (base.year if base else None)
-        seasons = [int(value) for value in (data.get("seasons") or []) if isinstance(value, int)]
-        season = min(seasons) if seasons else (base.season if base else None)
-        end_season = (
-            max(seasons) if len(seasons) > 1 and max(seasons) != min(seasons) else (base.end_season if base else None)
-        )
+        model_year = str(years) if years else None
+        base_year = base.year if base else None
+        year = cls._prefer_model_value(data, "year", model_year, base_year)
+
+        seasons = [
+            int(value)
+            for value in (data.get("seasons") or [])
+            if isinstance(value, int) and not isinstance(value, bool)
+        ]
+        model_season = min(seasons) if seasons else None
+        model_end_season = max(seasons) if len(seasons) > 1 and max(seasons) != min(seasons) else None
+        base_season = base.season if base else None
+        use_model_season = cls._use_model_value(data, "season", model_season, base_season)
+        season = model_season if use_model_season else base_season
+        if use_model_season:
+            end_season = model_end_season
+            if end_season is None and base and base.season == season:
+                end_season = base.end_season
+        else:
+            end_season = base.end_season if base else None
+
         episode_ranges = data.get("episode_ranges") or []
         starts = [int(item["start"]) for item in episode_ranges if isinstance(item, dict) and "start" in item]
         ends = [int(item["end"]) for item in episode_ranges if isinstance(item, dict) and "end" in item]
-        episode = min(starts) if starts else (base.episode if base else None)
-        end_episode = None
-        if ends:
-            last_end = max(ends)
-            if episode is not None and last_end != episode:
-                end_episode = last_end
-        elif base is not None:
-            end_episode = base.end_episode
+        model_episode = min(starts) if starts else None
+        model_end_episode = max(ends) if ends else None
+        if model_end_episode == model_episode:
+            model_end_episode = None
+        base_episode = base.episode if base else None
+        use_model_episode = cls._use_model_value(data, "episode", model_episode, base_episode)
+        episode = model_episode if use_model_episode else base_episode
+        if use_model_episode:
+            end_episode = model_end_episode
+            if end_episode is None and base and base.episode == episode:
+                end_episode = base.end_episode
+        else:
+            end_episode = base.end_episode if base else None
 
         if base and base.type not in (None, ProviderMediaType.UNKNOWN):
             media_type = base.type
@@ -132,6 +170,12 @@ class TitleModelParser(BaseParser):
             else ("anime" if media_type == ProviderMediaType.ANIME else "default")
         )
         model_confidence = cls._model_confidence(data)
+        resource_team = cls._prefer_model_value(
+            data,
+            "release_group",
+            data.get("release_group") or None,
+            base.resource_team if base else None,
+        )
         return ParserResult(
             title_en=title_en,
             title_cn=title_cn,
@@ -144,7 +188,7 @@ class TitleModelParser(BaseParser):
             resource_type=(base.resource_type if base and base.resource_type else data.get("source")),
             video_encode=(base.video_encode if base and base.video_encode else data.get("video_codec")),
             audio_encode=(base.audio_encode if base and base.audio_encode else data.get("audio_codec")),
-            resource_team=data.get("release_group") or (base.resource_team if base else None),
+            resource_team=resource_team,
             type=media_type,
             confidence=model_confidence if model_confidence is not None else (base.confidence if base else 0.0),
             org_string=title,
