@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
-from scripts.check_title_model_feedback import inspect_file, validate_record
+from scripts.check_title_model_feedback import DEFAULT_PATH, inspect_file, validate_record
 
 
 def _record(**overrides):
@@ -24,8 +25,13 @@ def _record(**overrides):
     return data
 
 
+def test_default_path_uses_dedicated_directory():
+    assert DEFAULT_PATH == Path("data/title_model_feedback/samples.jsonl")
+
+
 def test_inspect_file_reports_valid_samples(tmp_path):
-    path = tmp_path / "title_model_feedback.jsonl"
+    path = tmp_path / "title_model_feedback" / "samples.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(_record(), ensure_ascii=False) + "\n", encoding="utf-8")
 
     summary = inspect_file(path)
@@ -53,7 +59,8 @@ def test_validate_record_rejects_path_leak_and_missing_reasons():
 
 
 def test_inspect_file_counts_malformed_and_invalid_records(tmp_path):
-    path = tmp_path / "title_model_feedback.jsonl"
+    path = tmp_path / "title_model_feedback" / "samples.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         "{not-json",
         json.dumps(_record(raw_title="/private/path.mkv"), ensure_ascii=False),

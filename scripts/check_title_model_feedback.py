@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-DEFAULT_PATH = Path("data/title_model_feedback.jsonl")
+DEFAULT_PATH = Path("data/title_model_feedback/samples.jsonl")
 _REQUIRED_FIELDS = ("raw_title", "source", "reasons", "model_version", "reviewed")
 _RESULT_FIELDS = ("regex_result", "final_result")
 

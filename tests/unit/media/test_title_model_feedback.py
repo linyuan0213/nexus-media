@@ -22,7 +22,7 @@ def _read_records(path):
 
 
 def test_record_sanitizes_title_and_serializes_results(tmp_path):
-    path = tmp_path / "title_model_feedback.jsonl"
+    path = tmp_path / "title_model_feedback" / "samples.jsonl"
     collector = TitleModelFeedbackCollector(str(path), max_bytes=1024 * 1024, sample_every=100)
     model_result = {
         "title_variants": [{"text": "青之箱", "language": "zh-Hans"}],
@@ -57,7 +57,7 @@ def test_record_sanitizes_title_and_serializes_results(tmp_path):
 
 
 def test_record_deduplicates_same_reason_and_keeps_different_reason(tmp_path):
-    path = tmp_path / "title_model_feedback.jsonl"
+    path = tmp_path / "title_model_feedback" / "samples.jsonl"
     collector = TitleModelFeedbackCollector(str(path), max_bytes=1024 * 1024, sample_every=100)
     model_result = {"parser": {"model_version": "v10"}}
 
@@ -84,19 +84,19 @@ def test_record_deduplicates_same_reason_and_keeps_different_reason(tmp_path):
 
 
 def test_rotation_when_file_exceeds_limit(tmp_path):
-    path = tmp_path / "title_model_feedback.jsonl"
+    path = tmp_path / "title_model_feedback" / "samples.jsonl"
     collector = TitleModelFeedbackCollector(str(path), max_bytes=120, sample_every=100)
 
     assert collector.record(source="identify", raw_title="Show.S01E01.mkv", reasons=["low_confidence"])
     assert collector.record(source="identify", raw_title="Show.S01E02.mkv", reasons=["low_confidence"])
 
     assert path.exists()
-    assert (tmp_path / "title_model_feedback.jsonl.1").exists()
+    assert (tmp_path / "title_model_feedback" / "samples.jsonl.1").exists()
     assert len(_read_records(path)) == 1
 
 
 def test_manual_correction_is_kept_as_reviewed_sample(tmp_path):
-    path = tmp_path / "title_model_feedback.jsonl"
+    path = tmp_path / "title_model_feedback" / "samples.jsonl"
     collector = TitleModelFeedbackCollector(str(path), max_bytes=1024 * 1024, sample_every=100)
     original = ParserResult(title_cn="旧标题", org_string="/private/Show.S01E01.mkv")
     corrected = ParserResult(title_cn="正确标题", org_string="/private/Show.S01E01.mkv")
@@ -116,13 +116,27 @@ def test_manual_correction_is_kept_as_reviewed_sample(tmp_path):
 
 
 def test_normal_sample_is_sampled(tmp_path):
-    path = tmp_path / "title_model_feedback.jsonl"
+    path = tmp_path / "title_model_feedback" / "samples.jsonl"
     collector = TitleModelFeedbackCollector(str(path), sample_every=1)
 
     assert collector.record(source="identify", raw_title="Normal.Show.S01E01.mkv", reasons=[])
 
     record = _read_records(path)[0]
     assert record["reasons"] == ["random_sample"]
+
+
+def test_default_path_uses_dedicated_directory(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "app.media.title_model_feedback.settings",
+        SimpleNamespace(data_path=str(tmp_path)),
+    )
+    collector = TitleModelFeedbackCollector(sample_every=100)
+
+    assert collector.record(source="identify", raw_title="Show.S01E01.mkv", reasons=["low_confidence"])
+
+    path = tmp_path / "title_model_feedback" / "samples.jsonl"
+    assert path.exists()
+    assert len(_read_records(path)) == 1
 
 
 def test_media_service_records_diagnostics_and_respects_switch(monkeypatch):

@@ -181,7 +181,7 @@ media:
   tmdb_language: zh
   # 【本地标题识别模型开关】：使用 nexus-media 内置的 ONNX 标题模型（Python 3.14 进程内推理）
   title_model_enabled: true
-  # 【标题模型反馈样本收集】：仅在本机 data/title_model_feedback.jsonl 保存低置信度、规则冲突、未识别及人工纠正样本，用于后续人工审核和离线训练；不会自动上传
+  # 【标题模型反馈样本收集】：仅在本机 data/title_model_feedback/samples.jsonl 保存低置信度、规则冲突、未识别及人工纠正样本，用于后续人工审核和离线训练；不会自动上传
   title_model_feedback_enabled: true
   # 默认元数据策略：tmdb_primary / douban_primary / bangumi_primary
   # 仅在未显式指定策略时使用，订阅自身配置优先

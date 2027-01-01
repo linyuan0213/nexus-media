@@ -77,7 +77,7 @@ class TitleModelFeedbackCollector:
         max_bytes: int = _MAX_BYTES,
         sample_every: int = _NORMAL_SAMPLE_EVERY,
     ) -> None:
-        self._path = path or os.path.join(settings.data_path, "title_model_feedback.jsonl")
+        self._path = path or os.path.join(settings.data_path, "title_model_feedback", "samples.jsonl")
         self._max_bytes = max(1, int(max_bytes))
         self._sample_every = max(0, int(sample_every))
         self._lock = threading.Lock()
