@@ -1,3 +1,10 @@
+## v6.1.0 (2027-01-01)
+
+### 新增
+
+- 标题识别：新增本地标题模型反馈样本收集器，样本写入 `data/title_model_feedback/samples.jsonl`，记录低置信度、规则冲突、未识别、模型缺失和人工纠正样本，支持路径脱敏、去重、抽样与轮转，并提供 `just title-feedback-check` 校验脚本。
+- 配置：新增 `media.title_model_feedback_enabled` 开关；样本仅保存在本机数据目录，不自动上传。
+
 ## v6.0.2 (2026-12-31)
 
 ### 修复

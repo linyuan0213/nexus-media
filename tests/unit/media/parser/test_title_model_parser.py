@@ -202,3 +202,66 @@ def test_trailing_open_paren_in_model_variant_is_trimmed():
     parsed = parser.parse(SAMPLE)
     assert parsed is not None
     assert parsed.title_en == "Ao no Hako"
+
+
+def test_parse_with_diagnostics_reports_low_confidence_and_conflict():
+    data = _model_result()
+    data["title_variants"] = [{"text": "错误标题", "language": "zh-Hans"}]
+    data["episode_ranges"] = [{"start": 8, "end": 8}]
+    data["field_meta"] = {
+        "title": {"source": "model", "confidence": 0.4},
+        "episode": {"source": "model", "confidence": 0.4},
+    }
+    parser = TitleModelParser(runner=cast(TitleModelRunner, _FakeWorker(data)), regex_parser=None)
+
+    parsed, diagnostics = parser.parse_with_diagnostics(SAMPLE)
+
+    assert parsed is not None
+    assert diagnostics is not None
+    assert "low_confidence" in diagnostics["reasons"]
+    assert "model_regex_conflict" in diagnostics["reasons"]
+
+
+def test_parse_with_diagnostics_reports_model_empty():
+    parser = TitleModelParser(runner=cast(TitleModelRunner, _FakeWorker(None)), regex_parser=None)
+
+    parsed, diagnostics = parser.parse_with_diagnostics(SAMPLE)
+
+    assert parsed is not None
+    assert diagnostics is not None
+    assert diagnostics["reasons"] == ["model_empty"]
+
+
+def test_parse_with_diagnostics_reports_no_title():
+    data = {"title_variants": [], "year": None, "seasons": [], "episode_ranges": []}
+    parser = TitleModelParser(
+        runner=cast(TitleModelRunner, _FakeWorker(data)),
+        regex_parser=cast(Any, _NullParser()),
+    )
+
+    parsed, diagnostics = parser.parse_with_diagnostics("not a real title")
+
+    assert parsed is None
+    assert diagnostics is not None
+    assert "model_missing_title" in diagnostics["reasons"]
+    assert "no_title" in diagnostics["reasons"]
+
+
+def test_parse_with_diagnostics_reports_model_fallback():
+    data = _model_result()
+    data["parser"] = {"fallback_used": True, "model_version": "test-model"}
+    parser = TitleModelParser(runner=cast(TitleModelRunner, _FakeWorker(data)), regex_parser=None)
+
+    _parsed, diagnostics = parser.parse_with_diagnostics(SAMPLE)
+
+    assert diagnostics is not None
+    assert "fallback_used" in diagnostics["reasons"]
+
+
+def test_parse_batch_with_diagnostics_preserves_results():
+    parser = TitleModelParser(runner=cast(TitleModelRunner, _FakeWorker(_model_result())), regex_parser=None)
+
+    results = parser.parse_batch_with_diagnostics([SAMPLE, SAMPLE])
+
+    assert len(results) == 2
+    assert all(parsed is not None and diagnostics is not None for parsed, diagnostics in results)

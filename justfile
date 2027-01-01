@@ -65,3 +65,7 @@ docs-build:
 # 检查身份完整性（生产/本地数据库）
 identity-check:
     PYTHONPATH=src uv run python scripts/check_identity_integrity.py
+
+# 检查标题模型反馈样本（JSON、字段、脱敏、原因分布）
+title-feedback-check *args:
+    PYTHONPATH=src uv run python scripts/check_title_model_feedback.py {{args}}
