@@ -171,6 +171,7 @@ class MediaConfig(BaseModel):
     metadata_policy_by_profile: dict[str, str] = Field(default_factory=dict)
     episode_mapping_enabled: bool = True
     title_model_enabled: bool = True
+    title_model_feedback_enabled: bool = True
 
 
 class PtConfig(BaseModel):
