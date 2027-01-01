@@ -28,6 +28,12 @@ def _has_localized(text: str) -> bool:
     return bool(_LOCALIZED_RE.search(text))
 
 
+def _compare_text(value: Any) -> str:
+    if value is None:
+        return ""
+    return re.sub(r"[\W_]+", "", str(value).casefold())
+
+
 class TitleModelParser(BaseParser):
     """标题模型 + 规则解析器的融合解析器."""
 
@@ -55,6 +61,18 @@ class TitleModelParser(BaseParser):
             return base
         return self._merge(title, model, base)
 
+    def parse_with_diagnostics(
+        self, title: str, subtitle: str = ""
+    ) -> tuple[ParserResult | None, dict[str, Any] | None]:
+        base = self._regex.parse(title, subtitle)
+        if not self._runner.available:
+            return base, None
+        model = self._runner.parse(title)
+        if not model:
+            return base, self._build_diagnostics(base, None, base)
+        merged = self._merge(title, model, base)
+        return merged, self._build_diagnostics(base, model, merged)
+
     def parse_batch(self, titles: list[str]) -> list[ParserResult | None]:
         bases = [self._regex.parse(title) for title in titles]
         if not self._runner.available:
@@ -62,6 +80,93 @@ class TitleModelParser(BaseParser):
         models = list(self._runner.parse_batch(titles))
         models += [None] * max(0, len(titles) - len(models))
         return [self._merge(title, model, base) if model else base for title, model, base in zip(titles, models, bases)]
+
+    def parse_batch_with_diagnostics(
+        self, titles: list[str]
+    ) -> list[tuple[ParserResult | None, dict[str, Any] | None]]:
+        if not titles:
+            return []
+        bases = [self._regex.parse(title) for title in titles]
+        if not self._runner.available:
+            return [(base, None) for base in bases]
+        models = list(self._runner.parse_batch(titles))
+        models += [None] * max(0, len(titles) - len(models))
+        results: list[tuple[ParserResult | None, dict[str, Any] | None]] = []
+        for title, model, base in zip(titles, models, bases):
+            if not model:
+                results.append((base, self._build_diagnostics(base, None, base)))
+                continue
+            merged = self._merge(title, model, base)
+            results.append((merged, self._build_diagnostics(base, model, merged)))
+        return results
+
+    @classmethod
+    def _build_diagnostics(
+        cls,
+        base: ParserResult | None,
+        model: dict[str, Any] | None,
+        merged: ParserResult | None,
+    ) -> dict[str, Any]:
+        return {
+            "model_result": model,
+            "regex_result": base,
+            "reasons": cls._feedback_reasons(model, base, merged),
+        }
+
+    @classmethod
+    def _feedback_reasons(
+        cls,
+        model: dict[str, Any] | None,
+        base: ParserResult | None,
+        merged: ParserResult | None,
+    ) -> list[str]:
+        reasons: set[str] = set()
+        if model is None:
+            reasons.add("model_empty")
+        else:
+            model_title_cn, model_title_en = cls._pick_titles(model, None)
+            if not model_title_cn and not model_title_en:
+                reasons.add("model_missing_title")
+            confidence = cls._model_confidence(model)
+            if confidence is not None and confidence < _MODEL_FIELD_MIN_CONFIDENCE:
+                reasons.add("low_confidence")
+            parser_info = model.get("parser")
+            if isinstance(parser_info, dict) and parser_info.get("fallback_used"):
+                reasons.add("fallback_used")
+            if base is not None and cls._has_model_regex_conflict(model, base, model_title_cn, model_title_en):
+                reasons.add("model_regex_conflict")
+        if merged is None or (not merged.title_cn and not merged.title_en):
+            reasons.add("no_title")
+        return sorted(reasons)
+
+    @staticmethod
+    def _has_model_regex_conflict(
+        data: dict[str, Any],
+        base: ParserResult,
+        model_title_cn: str | None,
+        model_title_en: str | None,
+    ) -> bool:
+        seasons = [
+            int(value)
+            for value in (data.get("seasons") or [])
+            if isinstance(value, int) and not isinstance(value, bool)
+        ]
+        episode_ranges = data.get("episode_ranges") or []
+        starts = [int(item["start"]) for item in episode_ranges if isinstance(item, dict) and "start" in item]
+        pairs = (
+            (model_title_cn, base.title_cn),
+            (model_title_en, base.title_en),
+            (str(data.get("year")) if data.get("year") else None, base.year),
+            (min(seasons) if seasons else None, base.season),
+            (min(starts) if starts else None, base.episode),
+            (data.get("release_group"), base.resource_team),
+        )
+        for left, right in pairs:
+            left_text = _compare_text(left)
+            right_text = _compare_text(right)
+            if left_text and right_text and left_text != right_text:
+                return True
+        return False
 
     @staticmethod
     def _pick_titles(data: dict[str, Any], base: ParserResult | None) -> tuple[str | None, str | None]:
