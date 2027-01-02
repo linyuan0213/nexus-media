@@ -3,13 +3,37 @@ import os
 import regex as re
 
 import log
+from app.core.settings import settings
 from app.domain.media_types import ProviderMediaType
 from app.domain.media_utils import is_media_path
 from app.domain.word_processor import get_words_info, process_title
-from app.media.metadata.parsing import ParserChain
-from app.media.metadata.registry import MetadataRegistry
 from app.media.models import MediaInfo
-from app.media.parser.unified import UnifiedParser
+from app.media.parser.provider import get_parser_provider
+from app.media.title_model_feedback import get_title_model_feedback_collector
+
+
+def _record_title_model_feedback(
+    source: str,
+    raw_title: str,
+    parsed,
+    diagnostics: dict | None,
+) -> None:
+    if not diagnostics:
+        return
+    media_cfg = settings.get("media") or {}
+    if not media_cfg.get("title_model_feedback_enabled", True):
+        return
+    try:
+        get_title_model_feedback_collector().record(
+            source=source,
+            raw_title=raw_title,
+            reasons=list(diagnostics.get("reasons") or []),
+            model_result=diagnostics.get("model_result"),
+            regex_result=diagnostics.get("regex_result"),
+            final_result=parsed,
+        )
+    except Exception as exc:  # noqa: BLE001 - 样本收集失败不能影响标题解析
+        log.debug(f"[Meta]标题模型反馈样本写入失败: {exc}")
 
 
 def meta_info(
@@ -18,6 +42,8 @@ def meta_info(
     mtype: ProviderMediaType | None = None,
     *,
     use_plugin_profiles: bool = True,
+    use_title_model: bool | None = None,
+    feedback_source: str | None = None,
 ) -> MediaInfo:
     org_title = title
     if title:
@@ -56,10 +82,15 @@ def meta_info(
         for msg_item in msg:
             log.warn(f"[Meta]{msg_item}")
 
-    parser = (
-        UnifiedParser() if use_plugin_profiles else UnifiedParser(parser_chain=ParserChain(registry=MetadataRegistry()))
+    parser = get_parser_provider().get(
+        use_title_model=use_title_model,
+        use_plugin_profiles=use_plugin_profiles,
     )
-    parsed = parser.parse(rev_title, subtitle or "")
+    if feedback_source and parser.title_model_available:
+        parsed, diagnostics = parser.parse_with_diagnostics(rev_title, subtitle or "")
+        _record_title_model_feedback(feedback_source, rev_title, parsed, diagnostics)
+    else:
+        parsed = parser.parse(rev_title, subtitle or "")
     if parsed:
         if mtype == ProviderMediaType.ANIME:
             parsed.type = ProviderMediaType.ANIME

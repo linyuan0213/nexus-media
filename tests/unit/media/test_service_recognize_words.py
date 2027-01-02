@@ -6,7 +6,7 @@ import pytest
 
 from app.domain.media_utils import is_media_path
 from app.domain.word_processor import process_title, set_words_info
-from app.media.parser.regex import RegexParser
+from app.media.parser.unified import UnifiedParser
 from app.media.service import MediaService
 
 _IGNORE = {
@@ -45,8 +45,9 @@ def _word(**overrides):
 
 def _identify_service() -> MediaService:
     svc = MediaService.__new__(MediaService)
-    svc._parser = RegexParser()
-    svc._llm_parser = MagicMock(ready=False)
+    svc._parser = UnifiedParser()
+    svc._llm_recognizer = MagicMock(ready=False)
+    svc._llm_primary = False
     svc._lookup = MagicMock()
     svc._lookup.lookup.return_value = None
     svc._lookup.client.redis_cache.get_media.return_value = None
@@ -72,9 +73,9 @@ def ignore_word():
 
 
 def test_transfer_path_applies_ignored_word(no_words, ignore_word):
-    """转移路径（_apply_words + RegexParser）应套用屏蔽词，剥离站点标记."""
+    """转移路径（_apply_words + UnifiedParser）应套用屏蔽词，剥离站点标记."""
     rev, _sub = MediaService._apply_words(_TITLE)
-    parsed = RegexParser().parse(rev)
+    parsed = UnifiedParser().parse(rev)
     assert parsed is not None
     assert parsed.title_en == "The Boys"
     assert parsed.season == 4
@@ -84,7 +85,7 @@ def test_transfer_path_applies_ignored_word(no_words, ignore_word):
 def test_without_words_builtin_marker_stripped(no_words):
     """无自定义识别词时，内置站点标记剥离仍生效，[EZTVx.to] 不抢占剧名."""
     rev, _sub = MediaService._apply_words(_TITLE)
-    parsed = RegexParser().parse(rev)
+    parsed = UnifiedParser().parse(rev)
     assert parsed is not None
     assert parsed.title_en == "The Boys"
 
@@ -94,7 +95,7 @@ def test_replace_word_applied(no_words):
     set_words_info([_word(TYPE=2, REPLACED=r"\[EZTVx?\.to\]", REPLACE="")])
     rev, _sub = MediaService._apply_words(_TITLE)
     assert "EZT" not in rev
-    parsed = RegexParser().parse(rev)
+    parsed = UnifiedParser().parse(rev)
     assert parsed is not None
     assert parsed.title_en == "The Boys"
 
@@ -122,7 +123,7 @@ def test_offset_word_evaluates_ep_expression(no_words, offset, expected):
 
 def test_fill_episode_from_parent_fills_when_missing():
     """文件名无集号时，从父目录名提取季/集（动漫单集目录携带 S01E07）."""
-    parsed = RegexParser().parse("Sayonara.Lara.mkv")
+    parsed = UnifiedParser().parse("Sayonara.Lara.mkv")
     assert parsed is not None
     assert parsed.episode is None
     MediaService._fill_episode_from_parent_paths("/downloads/Sayonara.Lara.S01E07.2026.1080p/Sayonara.Lara.mkv", parsed)
@@ -132,7 +133,7 @@ def test_fill_episode_from_parent_fills_when_missing():
 
 def test_fill_episode_from_parent_bare_index_overridden():
     """裸数字文件名（1.mkv）解析的索引不是集号，优先用父目录集号覆盖."""
-    parsed = RegexParser().parse("1.mkv")
+    parsed = UnifiedParser().parse("1.mkv")
     assert parsed is not None
     MediaService._fill_episode_from_parent_paths("/downloads/Sparks.of.Tomorrow.S02E03.2026.1080p/1.mkv", parsed)
     assert parsed.season == 2
@@ -141,7 +142,7 @@ def test_fill_episode_from_parent_bare_index_overridden():
 
 def test_fill_episode_from_parent_does_not_override_existing():
     """文件名已解析出集号时不覆盖（避免集号冲突）."""
-    parsed = RegexParser().parse("Sayonara.Lara.S01E07.2026.1080p.mkv")
+    parsed = UnifiedParser().parse("Sayonara.Lara.S01E07.2026.1080p.mkv")
     assert parsed is not None
     assert parsed.episode == 7
     MediaService._fill_episode_from_parent_paths(
@@ -184,7 +185,7 @@ def test_identify_keeps_multilingual_slash_title(no_words):
 
 def test_fill_episode_from_parent_no_episode_anywhere():
     """文件名与父目录都无集号时不改动."""
-    parsed = RegexParser().parse("Some.Movie.2024.1080p.mkv")
+    parsed = UnifiedParser().parse("Some.Movie.2024.1080p.mkv")
     assert parsed is not None
     MediaService._fill_episode_from_parent_paths("/downloads/Some.Movie.2024.1080p/Some.Movie.2024.1080p.mkv", parsed)
     assert parsed.episode is None

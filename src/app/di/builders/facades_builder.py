@@ -1,6 +1,6 @@
 """业务 Facade Builder — 创建 Layer 3 对象。"""
 
-from app.agent.agents.recognizer_adapter import MediaRecognizerParser
+from app.agent.agents.recognizer_adapter import MediaRecognizerAdapter
 from app.agent.service import AgentService
 from app.db.repositories.transfer_repo_adapter import TransferHistoryRepositoryAdapter
 from app.di.models import BusinessFacades, InfrastructureObjects
@@ -22,7 +22,7 @@ def build_business_facades(infra: InfrastructureObjects) -> BusinessFacades:
 
     media_service = MediaService(
         tmdb_lookup=TmdbLookup(client=tmdb_client),
-        llm_parser=MediaRecognizerParser(recognizer=media_recognizer),
+        llm_recognizer=MediaRecognizerAdapter(recognizer=media_recognizer),
     )
 
     # 回填 plugin_sandbox 的媒体服务引用

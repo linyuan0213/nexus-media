@@ -50,7 +50,7 @@ from app.media.category_matcher import get_category
 from app.media.metadata.gateway import MetadataContext, MetadataGateway
 from app.media.metadata.parsing import ParserChain
 from app.media.metadata.refs import parse_media_ref
-from app.media.parser import RegexParser
+from app.media.parser import get_parser_provider
 from app.message import Message
 from app.schemas.media import TransferMediaDTO
 from app.services.scrape_queue_service import ScrapeQueueService
@@ -1299,7 +1299,7 @@ class FileTransferService:
             dl_episode = _coerce_optional_int(getattr(download_info, "EPISODE_NUMBER", None))
             se = getattr(download_info, "SE", "") or ""
             if se and (dl_season is None or dl_episode is None):
-                se_parsed = RegexParser().parse(str(se))
+                se_parsed = get_parser_provider().get(use_title_model=False).parse(str(se))
                 if se_parsed:
                     if dl_season is None:
                         dl_season = se_parsed.season

@@ -17,7 +17,7 @@ from app.events.payloads import (
     SubtitleDownloadPayload,
     TransferFailPayload,
 )
-from app.media.parser import RegexParser
+from app.media.parser import get_parser_provider
 from app.services.transfer_pipeline import TransferPipeline
 
 
@@ -135,7 +135,7 @@ def handle_download_completed(
             fallback_episode = _history_int(history, "episode_number", "EPISODE_NUMBER")
             if season is None or fallback_episode is None:
                 season_value = str(_history_value(history, "season_episode", "SE", default="") or "")
-                parsed = RegexParser().parse(season_value) if season_value else None
+                parsed = get_parser_provider().get(use_title_model=False).parse(season_value) if season_value else None
                 if parsed:
                     if season is None and parsed.season:
                         season = parsed.season
@@ -148,7 +148,7 @@ def handle_download_completed(
                     log.warn(f"[Event]读取下载历史缓存失败 {tmdb_id}: {e}")
 
         if season is None and payload.name:
-            parsed = RegexParser().parse(str(payload.name))
+            parsed = get_parser_provider().get(use_title_model=False).parse(str(payload.name))
             if parsed and parsed.season:
                 season = parsed.season
 

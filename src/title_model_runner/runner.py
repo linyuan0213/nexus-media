@@ -46,7 +46,7 @@ class OnnxTitleModelRunner:
         if TitleParser is None:
             raise RuntimeError("title model dependencies are unavailable")
         if self._parser is None:
-            self._parser = TitleParser(self._model_dir)
+            self._parser = TitleParser(self._model_dir, enable_fallbacks=True)
         return self._parser
 
     def parse(self, title: str) -> dict[str, Any] | None:

@@ -78,7 +78,7 @@ def test_bangumi_subscription_rss_poll_reaches_download_without_tmdb():
     tv_episode_repo.update(rssid, [12])
 
     lookup_mock = MagicMock()
-    media_service = MediaService(tmdb_lookup=lookup_mock, llm_parser=MagicMock(ready=False))
+    media_service = MediaService(tmdb_lookup=lookup_mock)
     sites = MagicMock()
     sites.get_site_names.return_value = ["site1"]
     sites.get_sites.return_value = [{"id": 1, "name": "site1", "rssurl": "http://rss", "pri": "1"}]

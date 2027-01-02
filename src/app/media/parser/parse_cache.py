@@ -2,7 +2,7 @@
 标题解析缓存（性能优化）
 
 meta_info() 是纯函数（标题+副标题 → MediaInfo），同一批种子在
-多次搜索中高度重复 —— 缓存解析结果，重复搜索免去 anitopy/regex
+多次搜索中高度重复 —— 缓存解析结果，重复搜索免去规则和标题模型
 全量解析开销。
 
 调用方会修改返回对象（补 cn_name/year 等），命中时返回独立
@@ -13,6 +13,7 @@ import hashlib
 from pathlib import Path
 
 import log
+from app.core.settings import settings
 from app.domain.media_types import ProviderMediaType
 from app.infrastructure.cache_system import get_cache_manager
 from app.media.models import MediaInfo
@@ -47,7 +48,9 @@ class ParseCache:
 
     @staticmethod
     def _key(title: str, subtitle: str | None, mtype: ProviderMediaType | None) -> str:
-        raw = f"{title}\x00{subtitle or ''}\x00{mtype.value if mtype else ''}"
+        media_cfg = settings.get("media") or {}
+        model_flag = "model" if media_cfg.get("title_model_enabled", True) else "rules"
+        raw = f"{title}\x00{subtitle or ''}\x00{mtype.value if mtype else ''}\x00{model_flag}"
         return f"parse:v{_PARSER_VERSION}:{_PARSER_FINGERPRINT}:{StringUtils.md5_hash(raw)}"
 
     def parse(self, title: str, subtitle: str | None = None, mtype: ProviderMediaType | None = None) -> MediaInfo:

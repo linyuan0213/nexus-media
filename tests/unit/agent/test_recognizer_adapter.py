@@ -1,7 +1,7 @@
-"""MediaRecognizerParser 适配器单元测试"""
+"""MediaRecognizerAdapter 外部标题识别适配器单元测试."""
 
 from app.agent.agents.media_recognizer import MediaRecognizer, MediaResult
-from app.agent.agents.recognizer_adapter import MediaRecognizerParser
+from app.agent.agents.recognizer_adapter import MediaRecognizerAdapter
 from app.domain.media_types import ProviderMediaType
 
 
@@ -21,36 +21,32 @@ class _FakeRecognizer(MediaRecognizer):
         return [self._result for _ in filenames]
 
 
-class TestMediaRecognizerParser:
-    def test_is_llm_marker(self):
-        parser = MediaRecognizerParser(_FakeRecognizer())
-        assert parser.is_llm is True
-
+class TestMediaRecognizerAdapter:
     def test_ready_delegates(self):
-        assert MediaRecognizerParser(_FakeRecognizer(ready=True)).ready
-        assert not MediaRecognizerParser(_FakeRecognizer(ready=False)).ready
+        assert MediaRecognizerAdapter(_FakeRecognizer(ready=True)).ready
+        assert not MediaRecognizerAdapter(_FakeRecognizer(ready=False)).ready
 
-    def test_parse_converts(self):
+    def test_parse_title_converts(self):
         result = MediaResult(title_cn="流浪地球", title_en="The Wandering Earth", year=2019, type="movie")
-        parser = MediaRecognizerParser(_FakeRecognizer(result=result))
-        parsed = parser.parse("流浪地球.2019.1080p")
+        recognizer = MediaRecognizerAdapter(_FakeRecognizer(result=result))
+        parsed = recognizer.parse_title("流浪地球.2019.1080p")
         assert parsed is not None
         assert parsed.title_cn == "流浪地球"
         assert parsed.year == "2019"
         assert parsed.type == ProviderMediaType.MOVIE
 
-    def test_parse_none_result(self):
-        parser = MediaRecognizerParser(_FakeRecognizer(result=None))
-        assert parser.parse("xxx") is None
+    def test_parse_title_none_result(self):
+        recognizer = MediaRecognizerAdapter(_FakeRecognizer(result=None))
+        assert recognizer.parse_title("xxx") is None
 
-    def test_parse_batch(self):
+    def test_parse_titles(self):
         result = MediaResult(title_cn="剧集", type="tv", season=2)
-        parser = MediaRecognizerParser(_FakeRecognizer(result=result))
-        results = parser.parse_batch(["a", "b"])
+        recognizer = MediaRecognizerAdapter(_FakeRecognizer(result=result))
+        results = recognizer.parse_titles(["a", "b"])
         assert len(results) == 2
         assert all(r is not None and r.type == ProviderMediaType.SERIES and r.season == 2 for r in results)
 
     def test_type_mapping(self):
-        assert MediaRecognizerParser._map_type("anime") == ProviderMediaType.ANIME
-        assert MediaRecognizerParser._map_type("unknown") is None
-        assert MediaRecognizerParser._map_type(None) is None
+        assert MediaRecognizerAdapter._map_type("anime") == ProviderMediaType.ANIME
+        assert MediaRecognizerAdapter._map_type("unknown") is None
+        assert MediaRecognizerAdapter._map_type(None) is None
