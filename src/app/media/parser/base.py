@@ -1,3 +1,5 @@
+from typing import Protocol
+
 from pydantic import BaseModel
 
 from app.domain.media_types import ProviderMediaType
@@ -26,11 +28,19 @@ class ParserResult(BaseModel):
     anchor_external_id: str | None = None
 
 
+class TitleRecognizer(Protocol):
+    """外部标题识别器协议（如 LLM 适配器）；不是解析器实现."""
+
+    @property
+    def ready(self) -> bool: ...
+
+    def parse_title(self, title: str) -> ParserResult | None: ...
+
+    def parse_titles(self, titles: list[str]) -> list[ParserResult | None]: ...
+
+
 class BaseParser:
     """解析器基类"""
-
-    # 是否为 LLM 解析器（MediaService 据此决定是否启用 LLM 兜底）
-    is_llm: bool = False
 
     @property
     def ready(self) -> bool:

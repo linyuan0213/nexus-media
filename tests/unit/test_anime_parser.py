@@ -73,7 +73,10 @@ class TestFansubCnNameRecovery:
         """[字幕组] 中文 / 罗马字 [04] 格式：中文名不被 prepare 丢弃"""
         from app.media import meta_info
 
-        mi = meta_info(title="[绿茶字幕组] 穹庐下的魔女 / Tenmaku no Jaadugar [04][WebRip][1080p][繁日内嵌]")
+        mi = meta_info(
+            title="[绿茶字幕组] 穹庐下的魔女 / Tenmaku no Jaadugar [04][WebRip][1080p][繁日内嵌]",
+            use_title_model=False,
+        )
         assert mi.cn_name == "穹庐下的魔女"
         assert mi.en_name == "Tenmaku No Jaadugar"
         assert mi.get_episode_list() == [4]
@@ -82,7 +85,10 @@ class TestFansubCnNameRecovery:
         """字幕组名不得被误识别为中文名"""
         from app.media import meta_info
 
-        mi = meta_info(title="[北宇治字幕组] 穹庐下的魔女 / Tenmaku no Jaadugar [03][WebRip][HEVC_AAC][简日内嵌]")
+        mi = meta_info(
+            title="[北宇治字幕组] 穹庐下的魔女 / Tenmaku no Jaadugar [03][WebRip][HEVC_AAC][简日内嵌]",
+            use_title_model=False,
+        )
         assert mi.cn_name == "穹庐下的魔女"
         assert "字幕组" not in (mi.cn_name or "")
 
@@ -90,7 +96,10 @@ class TestFansubCnNameRecovery:
         """英文在前中文在后（ANi 格式）：中文名不丢失"""
         from app.media import meta_info
 
-        mi = meta_info(title="[ANi] Tenmaku no Jādūgar /  穹庐下的魔女 - 04 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]")
+        mi = meta_info(
+            title="[ANi] Tenmaku no Jādūgar /  穹庐下的魔女 - 04 [1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]",
+            use_title_model=False,
+        )
         assert mi.cn_name == "穹庐下的魔女"
         assert "Baha" not in (mi.en_name or "")
         assert "Mp4" not in (mi.en_name or "")
@@ -101,7 +110,8 @@ class TestFansubCnNameRecovery:
 
         mi = meta_info(
             title="[绿茶字幕组&LoliHouse] 穹庐下的魔女 / Tenmaku no Jaadugar - 04 "
-            "[WebRip 1080p HEVC-10bit AAC][简繁日内封字幕]"
+            "[WebRip 1080p HEVC-10bit AAC][简繁日内封字幕]",
+            use_title_model=False,
         )
         assert mi.cn_name == "穹庐下的魔女"
         assert mi.en_name == "Tenmaku No Jaadugar"

@@ -21,7 +21,8 @@ def test_metainfo_slash_separated_titles_are_not_treated_as_path():
     mi = meta_info(
         "[DBD-Raws][进击的巨人 最终季/Shingeki no Kyojin: The Final Season/"
         "進撃の巨人 The Final Season][01-28TV全集+完结篇+特典映像][1080P]"
-        "[BDRip][HEVC-10bit][简繁日双语外挂][FLAC][MKV]"
+        "[BDRip][HEVC-10bit][简繁日双语外挂][FLAC][MKV]",
+        use_title_model=False,
     )
     assert mi.cn_name == "进击的巨人 最终季"
     assert mi.en_name == "Shingeki No Kyojin: The Final Season"

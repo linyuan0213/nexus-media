@@ -376,7 +376,7 @@ def _episode_ranges(text: str) -> list[dict[str, int]]:
 
 
 class TitleParser:
-    def __init__(self, model_dir: str | Path, max_length: int = 160, enable_fallbacks: bool = False):
+    def __init__(self, model_dir: str | Path, max_length: int = 160, enable_fallbacks: bool = True):
         self.model_dir = Path(model_dir)
         self.enable_fallbacks = enable_fallbacks
         self.max_length = max_length
@@ -457,6 +457,20 @@ class TitleParser:
                     span["end"] = span["start"] + marker.start() + 1
                     while span["end"] > span["start"] and text[span["end"] - 1] in " -":
                         span["end"] -= 1
+            if span["field"] == "EPISODE":
+                fragment = text[span["start"] : span["end"]]
+                if fragment.isdigit():
+                    # tokenizer 可能把 1158 拆成 11 + 58，模型只标到前半段
+                    start = span["start"]
+                    while start > 0 and text[start - 1].isdigit():
+                        start -= 1
+                    cursor = span["end"]
+                    while cursor < len(text) and text[cursor].isdigit():
+                        cursor += 1
+                    suffix = text[cursor : cursor + 4].lower()
+                    if not re.match(r"(?:p|i|k|khz|fps|bit)(?![a-z])", suffix):
+                        span["start"] = start
+                        span["end"] = cursor
             if span["field"] == "SEASON" and text[span["start"] : span["end"]].strip().upper().startswith("S"):
                 # S2 → S2026（模型只标到第一位数字）
                 cursor = span["end"]

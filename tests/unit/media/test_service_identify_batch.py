@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 from app.domain.media_types import ProviderMediaType
 from app.media.lookup.base import LookupResult
 from app.media.parser.base import ParserResult
-from app.media.parser.regex import RegexParser
+from app.media.parser.unified import UnifiedParser
 from app.media.service import MediaService
 
 
@@ -24,8 +24,9 @@ def _noop_post_process(parsed, title: str, subtitle: str) -> ParserResult | None
 
 def _service(lookup_result, parser=None):
     svc = MediaService.__new__(MediaService)
-    svc._llm_parser = MagicMock(ready=False)
-    svc._parser = parser or RegexParser()
+    svc._llm_recognizer = MagicMock(ready=False)
+    svc._llm_primary = False
+    svc._parser = parser or UnifiedParser()
     svc._lookup = MagicMock()
     svc._lookup.lookup.return_value = lookup_result
     svc._apply_words = _noop_apply_words  # type: ignore[assignment]

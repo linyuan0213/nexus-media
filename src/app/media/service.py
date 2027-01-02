@@ -22,14 +22,13 @@ from app.media.identity.remapper import EpisodeRemapper
 from app.media.lookup.base import LookupResult
 from app.media.lookup.tmdb_lookup import TmdbLookup
 from app.media.models import MediaInfo
-from app.media.parser.base import BaseParser, ParserResult
+from app.media.parser.base import ParserResult, TitleRecognizer
 from app.media.parser.episode_mapper import EpisodeMapper
-from app.media.parser.regex import RegexParser
-from app.media.parser.title_model import TitleModelParser
+from app.media.parser.provider import get_parser_provider
+from app.media.parser.unified import UnifiedParser
 from app.media.title_model_feedback import get_title_model_feedback_collector
 from app.storage.backends.base import StorageBackend
 from app.utils import EpisodeFormat, PathUtils, StringUtils
-from title_model_runner.runner import OnnxTitleModelRunner
 
 
 def _promote_tmdb_anime_type(info) -> None:
@@ -65,9 +64,10 @@ class MediaService:
     def __init__(
         self,
         tmdb_lookup: TmdbLookup,
-        llm_parser: BaseParser,
+        llm_recognizer: TitleRecognizer | None = None,
     ):
-        self._llm_parser = llm_parser
+        self._llm_recognizer = llm_recognizer
+        self._llm_primary: bool | None = None
         self._parser = self._build_parser()
         self._lookup = tmdb_lookup
         self._metadata_gateway = None
@@ -119,30 +119,34 @@ class MediaService:
         except Exception as exc:  # noqa: BLE001 - 采集失败不能影响媒体识别
             log.debug(f"[MediaService]标题模型反馈样本写入失败: {exc}")
 
-    def _parse_with_feedback(
+    def _llm_primary_active(self) -> bool:
+        recognizer = getattr(self, "_llm_recognizer", None)
+        if recognizer is None or not recognizer.ready:
+            return False
+        primary = getattr(self, "_llm_primary", None)
+        if isinstance(primary, bool):
+            return primary
+        cfg = settings.get("agent") or {}
+        return bool(cfg.get("enabled") and cfg.get("media_recognizer_enabled"))
+
+    def _parse_local_with_feedback(
         self,
         title: str,
         subtitle: str = "",
         *,
         source: str,
     ) -> ParserResult | None:
-        parser = self._parser
-        if isinstance(parser, TitleModelParser):
-            parsed, diagnostics = parser.parse_with_diagnostics(title, subtitle)
-            self._record_title_model_feedback(title, parsed, diagnostics, source=source)
-            return parsed
-        return parser.parse(title, subtitle)
+        parsed, diagnostics = self._parser.parse_with_diagnostics(title, subtitle)
+        self._record_title_model_feedback(title, parsed, diagnostics, source=source)
+        return parsed
 
-    def _parse_batch_with_feedback(
+    def _parse_local_batch_with_feedback(
         self,
         titles: list[str],
         *,
         source: str,
     ) -> list[ParserResult | None]:
-        parser = self._parser
-        if not isinstance(parser, TitleModelParser):
-            return parser.parse_batch(titles)
-        pairs = parser.parse_batch_with_diagnostics(titles)
+        pairs = self._parser.parse_batch_with_diagnostics(titles)
         results: list[ParserResult | None] = []
         for index, title in enumerate(titles):
             parsed, diagnostics = pairs[index] if index < len(pairs) else (None, None)
@@ -150,19 +154,73 @@ class MediaService:
             results.append(parsed)
         return results
 
-    def _build_parser(self) -> BaseParser:
-        cfg = settings.get("agent") or {}
-        if cfg.get("enabled") and cfg.get("media_recognizer_enabled"):
-            if self._llm_parser and self._llm_parser.ready:
-                return self._llm_parser
-        media_cfg = settings.get("media") or {}
-        if media_cfg.get("title_model_enabled", True):
-            runner = OnnxTitleModelRunner()
-            if runner.available:
-                log.info("[MediaService]启用本地标题识别模型")
-                return TitleModelParser(runner=runner)
-            log.debug("[MediaService]标题模型运行环境不存在，回退规则解析器")
-        return RegexParser()
+    def _parse_with_feedback(
+        self,
+        title: str,
+        subtitle: str = "",
+        *,
+        source: str,
+        allow_llm: bool = True,
+    ) -> ParserResult | None:
+        recognizer = getattr(self, "_llm_recognizer", None)
+        llm_ready = allow_llm and recognizer is not None and recognizer.ready
+        if llm_ready and recognizer is not None and self._llm_primary_active():
+            parsed = recognizer.parse_title(title)
+            if parsed is not None:
+                return parsed
+            log.info("[MediaService]LLM 主解析无结果，回退本地解析")
+            return self._parse_local_with_feedback(title, subtitle, source=source)
+
+        parsed = self._parse_local_with_feedback(title, subtitle, source=source)
+        if parsed is None and llm_ready and recognizer is not None:
+            parsed = recognizer.parse_title(title)
+            if parsed:
+                log.info(f"[MediaService]LLM fallback 成功: {parsed.title_cn or parsed.title_en}")
+        return parsed
+
+    def _parse_batch_with_feedback(
+        self,
+        titles: list[str],
+        *,
+        source: str,
+    ) -> list[ParserResult | None]:
+        recognizer = getattr(self, "_llm_recognizer", None)
+        if self._llm_primary_active() and recognizer is not None:
+            llm_results = list(recognizer.parse_titles(titles))
+            results = [llm_results[index] if index < len(llm_results) else None for index in range(len(titles))]
+            failed_indices = [index for index, parsed in enumerate(results) if parsed is None]
+            if failed_indices:
+                log.info(f"[MediaService]批量识别: {len(failed_indices)} 条 LLM 主解析无结果，回退本地解析")
+                local_results = self._parse_local_batch_with_feedback(
+                    [titles[index] for index in failed_indices],
+                    source=source,
+                )
+                for offset, index in enumerate(failed_indices):
+                    results[index] = local_results[offset]
+            return results
+
+        results = self._parse_local_batch_with_feedback(titles, source=source)
+        if recognizer is not None and recognizer.ready:
+            failed_indices = [index for index, parsed in enumerate(results) if parsed is None]
+            if failed_indices:
+                failed_titles = [titles[index] for index in failed_indices]
+                log.info(f"[MediaService]批量识别: {len(failed_indices)} 条本地解析失败，尝试 LLM fallback")
+                llm_results = recognizer.parse_titles(failed_titles)
+                for offset, index in enumerate(failed_indices):
+                    if offset < len(llm_results) and llm_results[offset]:
+                        results[index] = llm_results[offset]
+                        log.info(f"[MediaService]LLM fallback [{index}]: {failed_titles[offset][:60]}...")
+        return results
+
+    def _build_parser(self) -> UnifiedParser:
+        parser = get_parser_provider().get()
+        if self._llm_primary_active():
+            log.info("[MediaService]启用 LLM 标题识别")
+        elif parser.title_model_available:
+            log.info("[MediaService]启用本地标题识别模型")
+        else:
+            log.debug("[MediaService]标题模型未启用或运行环境不存在，使用规则解析器")
+        return parser
 
     def reload_parser(self) -> None:
         """按最新媒体配置重建解析器，支持标题模型开关热切换。"""
@@ -274,7 +332,7 @@ class MediaService:
             if not ctx or ctx in (".", "/", "\\", ""):
                 continue
             try:
-                ctx_parsed = RegexParser().parse(ctx)
+                ctx_parsed = get_parser_provider().get(use_title_model=False).parse(ctx)
             except Exception:  # noqa: BLE001
                 ctx_parsed = None
             if ctx_parsed and ctx_parsed.episode:
@@ -327,7 +385,7 @@ class MediaService:
         if language:
             self._lookup.client.set_language(language)
 
-        # 1. Parser: 文件名解析（Regex 失败时 fallback 到 LLM）
+        # 1. Parser: 文件名解析（本地解析失败时 fallback 到 LLM）
         # 全路径 → 提取文件名，父目录作为兜底上下文
         if isinstance(title, str) and is_media_path(title):
             parent = os.path.basename(os.path.dirname(title)).strip()
@@ -336,13 +394,6 @@ class MediaService:
                 subtitle = parent
         title, subtitle = self._apply_words(title, subtitle)
         parsed = self._parse_with_feedback(title, subtitle, source="identify")
-        if not parsed and not self._parser.is_llm:
-            # Fallback: 默认是 RegexParser 时，用 LLM Parser 兜底
-            llm_parser = self._llm_parser
-            if llm_parser.ready:
-                parsed = llm_parser.parse(title, subtitle)
-                if parsed:
-                    log.info(f"[MediaService]LLM Parser fallback 成功: {parsed.title_cn or parsed.title_en}")
         if not parsed:
             if language:
                 self._lookup.client.set_language()
@@ -664,28 +715,14 @@ class MediaService:
         # 1. Parser: 批量解析所有文件名
         parsed_list = self._parse_batch_with_feedback(titles, source="identify_batch")
 
-        # Fallback: 默认是 RegexParser 时，对解析失败的条目用 LLM Parser 重新解析
-        if not self._parser.is_llm:
-            failed_indices = [i for i, p in enumerate(parsed_list) if not p]
-            if failed_indices:
-                llm_parser = self._llm_parser
-                if llm_parser.ready:
-                    failed_titles = [titles[i] for i in failed_indices]
-                    log.info(
-                        f"[MediaService]批量识别: {len(failed_indices)} 条 Regex 解析失败，尝试 LLM Parser fallback"
-                    )
-                    llm_results = llm_parser.parse_batch(failed_titles)
-                    for j, idx in enumerate(failed_indices):
-                        if llm_results[j]:
-                            parsed_list[idx] = llm_results[j]
-                            log.info(f"[MediaService]LLM Parser fallback [{idx}]: {failed_titles[j][:60]}...")
-
         # 2. 去重: 按 (title, year, type) 分组，相同内容只查一次 TMDB
         unique_keys = {}
         key_to_indices = {}
         for idx, parsed in enumerate(parsed_list):
             if not parsed and subtitles[idx]:
-                parsed = self._parse_with_feedback(titles[idx], subtitles[idx], source="identify_batch")
+                parsed = self._parse_with_feedback(
+                    titles[idx], subtitles[idx], source="identify_batch", allow_llm=not self._llm_primary_active()
+                )
                 parsed_list[idx] = parsed
             if not parsed:
                 continue
@@ -1191,7 +1228,10 @@ class MediaService:
             if not parsed_list[idx]:
                 try:
                     parsed_list[idx] = self._parse_with_feedback(
-                        item["title"], f"{item['parent_name']} {item['parent_parent_name']}", source="identify_files"
+                        item["title"],
+                        f"{item['parent_name']} {item['parent_parent_name']}",
+                        source="identify_files",
+                        allow_llm=not self._llm_primary_active(),
                     )
                 except Exception as err:
                     # 单个文件解析失败（如 LLM 限流）不应中断整批：标记为未解析继续

@@ -30,7 +30,7 @@ from app.events.payloads import (
 from app.infrastructure.distributed_lock.lock_manager import get_lock_manager
 from app.infrastructure.thread import ThreadExecutor
 from app.media import MediaInfo
-from app.media.parser import RegexParser
+from app.media.parser import get_parser_provider
 from app.services.subscribe.management.service import SubscribeService
 from app.services.subscribe.strategies.queue_search import QueueSearchStrategy
 from app.services.subscribe_repo_adapter import (
@@ -287,7 +287,7 @@ def build_transfer_fail_reopen_handler(subscribe_service: SubscribeService):
             episode_end = getattr(history, "episode_end", None)
             if season is None or episode_start is None:
                 # 仅兼容未回填数值列的旧历史；新数据直接读数值字段
-                parsed = RegexParser().parse(str(history.season_episode or ""))
+                parsed = get_parser_provider().get(use_title_model=False).parse(str(history.season_episode or ""))
                 if season is None and parsed and parsed.season is not None:
                     season = int(parsed.season)
                 if episode_start is None and parsed and parsed.episode is not None:
