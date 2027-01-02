@@ -321,3 +321,27 @@ def test_strip_cn_tag_prefix():
     assert _strip_cn_tag_prefix("攻壳机动队") == "攻壳机动队"
     # 合法剧名不被误剥
     assert _strip_cn_tag_prefix("中华小当家") == "中华小当家"
+
+
+def test_arc_title_matches_umbrella_release_without_english_alias():
+    expected = meta_info(title="业物语 火怜逢我", mtype=ProviderMediaType.ANIME)
+    expected.title = "业物语 火怜逢我"
+    expected.cn_name = "业物语 火怜逢我"
+    expected.en_name = None
+    expected.year = "2026"
+    expected.type = ProviderMediaType.ANIME
+    expected.content_profile = "anime"
+
+    titles = [
+        "【喵萌奶茶屋】★01月新番★[物语系列 业物语 火怜逢我 / Wazamonogatari - Karen Ogre][02][1080p][简日双语]",
+        "【喵萌奶茶屋】★01月新番★[物語系列 業物語 火憐逢我 / Wazamonogatari - Karen Ogre][01][1080p][繁日雙語]",
+        (
+            "【TSDM字幕组】[物语系列 外传季&怪物季：业物语 火怜逢我]02[MKV][WebRip][NVENC]"
+            "[AV1 10bit 1080p OPUS][简日双语内封]"
+            "[Monogatari Series: Off & Monster Season - Wazamonogatari: Karen Ogre]"
+            "[〈物語〉シリーズ オフ&モンスターシーズン：業物語 かれんオウガ]"
+        ),
+    ]
+    for title in titles:
+        parsed = meta_info(title=title, mtype=ProviderMediaType.ANIME)
+        assert ResultFilter.quick_name_match(parsed, expected), f"未匹配: {title}"

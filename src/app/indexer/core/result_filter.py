@@ -29,6 +29,7 @@ from app.media.identity.models import EDITION_MARKERS as _EDITION_MARKERS
 from app.media.models import MediaInfo
 from app.media.parser._metainfo import meta_info
 from app.utils import StringUtils
+from app.utils.chinese_utils import to_simplified
 
 # 字幕/配音标签前缀（如 "中字攻壳机动队"），会污染名称比较需剥除
 _CN_TAG_PREFIX_RE = re.compile(r"^(?:官方中字|中文字幕|中文字|中字|国配|粤配|日配|简中|繁中|简繁|繁简)")
@@ -37,12 +38,34 @@ _CN_TAG_PREFIX_RE = re.compile(r"^(?:官方中字|中文字幕|中文字|中字|
 _LOW_CONFIDENCE_WARN = 0.65
 
 _MANGA_RESOURCE_HINTS = (
-    "汉化组",
-    "漢化組",
     "单行本",
     "單行本",
     "manga",
     "comic",
+)
+
+_VIDEO_RESOURCE_HINTS = (
+    "1080p",
+    "2160p",
+    "720p",
+    "480p",
+    "web-dl",
+    "webdl",
+    "webrip",
+    "bluray",
+    "blu-ray",
+    "bdrip",
+    "h.264",
+    "h264",
+    "x264",
+    "h.265",
+    "h265",
+    "x265",
+    "hevc",
+    "av1",
+    "mkv",
+    "mp4",
+    "10bit",
 )
 
 _AUDIO_RESOURCE_HINTS = (
@@ -68,6 +91,9 @@ def _is_manga_resource(name: str, labels: object, description: object) -> bool:
     """识别漫画/汉化资源；视频资源误匹配漫画会污染搜索结果。"""
     text = f"{name or ''} {labels or ''} {description or ''}".lower()
     if any(hint in text for hint in _MANGA_RESOURCE_HINTS):
+        return True
+    # “汉化组”也可能发布视频字幕；有明确视频规格时不能按漫画过滤。
+    if ("汉化组" in text or "漢化組" in text) and not any(hint in text for hint in _VIDEO_RESOURCE_HINTS):
         return True
     return ("vol." in text or "vol " in text) and ("chap." in text or "chapter" in text)
 
@@ -242,7 +268,8 @@ class ResultFilter:
                 return ""
             if not any("\u4e00" <= c <= "\u9fff" for c in name):
                 return name
-            return re.sub(r"[\u7684\u4e4b\u4e0e\u548c\u4e4e\u4e4b]", "", name)
+            simplified = to_simplified(name)
+            return re.sub(r"[\u7684\u4e4b\u4e0e\u548c\u4e4e\u4e4b]", "", simplified)
 
         def _has_cjk(s):
             return bool(re.search(r"[\u3000-\u9fff]", s))
@@ -268,6 +295,8 @@ class ResultFilter:
         for alias in getattr(match_media, "aliases", None) or []:
             match_names.add(_norm(alias))
         match_names.discard("")
+        match_names_non_cjk = [name for name in match_names if not _has_cjk(name)]
+        meta_en_norm = _norm(getattr(meta_info, "en_name", None))
 
         meta_names = {
             _norm(meta_info.title),
@@ -357,7 +386,7 @@ class ResultFilter:
                         return True
                     if _has_cjk(mn_simp) and _has_cjk(mmn_simp):
                         if mmn_simp in mn_simp:
-                            extra = mn_simp[len(mmn_simp) :]
+                            extra = mn_simp.replace(mmn_simp, "", 1)
                             if extra and all("\u4e00" <= c <= "\u9fff" for c in extra):
                                 threshold = 0.65 if any(m in extra for m in _EDITION_SET) else 0.4
                             else:
@@ -367,21 +396,17 @@ class ResultFilter:
                                     _conflict = _extract_conflicting_year(meta_info, match_year)
                                     if _conflict:
                                         continue
-                                    if meta_info.en_name:
-                                        _en = _norm(meta_info.en_name)
-                                        _found = False
-                                        for mn in match_names:
-                                            if _has_cjk(mn):
-                                                continue
-                                            if _en == mn or mn in _en:
-                                                if len(mn) / len(_en) >= 0.7:
-                                                    _found = True
-                                                    break
+                                    if meta_en_norm and match_names_non_cjk:
+                                        _found = any(
+                                            (meta_en_norm == _match_en or _match_en in meta_en_norm)
+                                            and len(_match_en) / len(meta_en_norm) >= 0.7
+                                            for _match_en in match_names_non_cjk
+                                        )
                                         if not _found:
                                             continue
                                 return True
                         if mn_simp in mmn_simp:
-                            extra = mmn_simp[len(mn_simp) :]
+                            extra = mmn_simp.replace(mn_simp, "", 1)
                             if extra and all("\u4e00" <= c <= "\u9fff" for c in extra):
                                 threshold = 0.65 if any(m in extra for m in _EDITION_SET) else 0.4
                             else:
@@ -391,16 +416,12 @@ class ResultFilter:
                                     _conflict = _extract_conflicting_year(meta_info, match_year)
                                     if _conflict:
                                         continue
-                                    if meta_info.en_name:
-                                        _en = _norm(meta_info.en_name)
-                                        _found = False
-                                        for mn in match_names:
-                                            if _has_cjk(mn):
-                                                continue
-                                            if _en == mn or mn in _en:
-                                                if len(mn) / len(_en) >= 0.7:
-                                                    _found = True
-                                                    break
+                                    if meta_en_norm and match_names_non_cjk:
+                                        _found = any(
+                                            (meta_en_norm == _match_en or _match_en in meta_en_norm)
+                                            and len(_match_en) / len(meta_en_norm) >= 0.7
+                                            for _match_en in match_names_non_cjk
+                                        )
                                         if not _found:
                                             continue
                                 return True
