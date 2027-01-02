@@ -26,9 +26,10 @@ from .lookup import (
 from .models import MediaInfo
 from .parser import (
     BaseParser,
+    MediaTitleParserProvider,
     ParserResult,
-    RegexParser,
-    TokenAdapter,
+    UnifiedParser,
+    get_parser_provider,
 )
 from .parser._customization import CustomizationMatcher
 from .parser._metainfo import meta_info
@@ -42,8 +43,9 @@ __all__ = [
     "BatchProcessor",
     "BaseParser",
     "ParserResult",
-    "RegexParser",
-    "TokenAdapter",
+    "MediaTitleParserProvider",
+    "UnifiedParser",
+    "get_parser_provider",
     "BaseLookup",
     "LookupResult",
     "TmdbLookup",

@@ -8,8 +8,7 @@ from typing import cast
 from unittest.mock import MagicMock
 
 from app.media.parser.base import ParserResult
-from app.media.parser.regex import RegexParser
-from app.media.parser.title_model import TitleModelParser
+from app.media.parser.unified import UnifiedParser
 from app.media.service import MediaService
 from app.media.title_model_feedback import TitleModelFeedbackCollector
 from title_model_runner.runner import TitleModelRunner
@@ -152,7 +151,7 @@ def test_media_service_records_diagnostics_and_respects_switch(monkeypatch):
         "parser": {"model_version": "test-model"},
     }
     svc = MediaService.__new__(MediaService)
-    svc._parser = TitleModelParser(runner=cast(TitleModelRunner, worker), regex_parser=RegexParser())
+    svc._parser = UnifiedParser(title_model_runner=cast(TitleModelRunner, worker))
     collector = MagicMock()
     collector.record.return_value = True
     media_cfg = {"title_model_feedback_enabled": True}
@@ -190,7 +189,7 @@ def test_media_service_records_batch_diagnostics(monkeypatch):
         }
     ]
     svc = MediaService.__new__(MediaService)
-    svc._parser = TitleModelParser(runner=cast(TitleModelRunner, worker), regex_parser=RegexParser())
+    svc._parser = UnifiedParser(title_model_runner=cast(TitleModelRunner, worker))
     collector = MagicMock()
     collector.record.return_value = True
     monkeypatch.setattr(

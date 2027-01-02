@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.domain.media_types import ProviderMediaType
 from app.media.metadata.matching import MatchChain
 from app.media.metadata.parsing import ParserChain
 from app.media.parser.base import BaseParser, ParserResult
+from app.media.parser.unified.title_model_stage import TitleModelStage
+from title_model_runner.runner import TitleModelRunner
 
 from .match_profiles import ensure_builtin_match_profiles
 from .name_extractor import clean_names, extract_name
@@ -16,26 +20,131 @@ from .types import ParseContext
 
 
 class UnifiedParser(BaseParser):
-    """统一标题解析器 — 合并动漫/影视两条管线"""
+    """统一标题解析器 — 插件画像 → 本地模型 → 规则兜底."""
 
     def __init__(
         self,
         match_chain: MatchChain | None = None,
         parser_chain: ParserChain | None = None,
+        title_model_runner: TitleModelRunner | None = None,
     ) -> None:
         self._engine = get_rule_engine()
         ensure_builtin_match_profiles()
         self._match_chain = match_chain or MatchChain()
         self._parser_chain = parser_chain or ParserChain()
+        self._title_model = TitleModelStage(title_model_runner) if title_model_runner is not None else None
+
+    @property
+    def title_model_available(self) -> bool:
+        return self._title_model is not None and self._title_model.available
+
+    def close(self) -> None:
+        if self._title_model is not None:
+            self._title_model.close()
 
     def parse(self, title: str, subtitle: str = "") -> ParserResult | None:
         if not title:
             return None
 
-        # Phase 0: 插件 ParserProfile 高置信度短路
+        # 插件 ParserProfile 优先级最高，命中后直接短路
         profile_result = self._parser_chain.extract(title, subtitle)
         if profile_result is not None:
             return profile_result
+
+        model = self._title_model
+        if model is None or not model.available:
+            return self._parse_rule_pipeline(title, subtitle)
+
+        # 标题模型先产生主结果；规则结果仅用于缺失字段补齐与诊断对照
+        model_result = model.model_result(title)
+        rule_result = self._parse_rule_pipeline(title, subtitle)
+        return model.merge(title, model_result, rule_result)
+
+    def parse_with_diagnostics(
+        self, title: str, subtitle: str = ""
+    ) -> tuple[ParserResult | None, dict[str, Any] | None]:
+        if not title:
+            return None, None
+
+        profile_result = self._parser_chain.extract(title, subtitle)
+        if profile_result is not None:
+            return profile_result, None
+
+        model = self._title_model
+        if model is None or not model.available:
+            return self._parse_rule_pipeline(title, subtitle), None
+
+        model_result = model.model_result(title)
+        rule_result = self._parse_rule_pipeline(title, subtitle)
+        merged = model.merge(title, model_result, rule_result)
+        return merged, model.diagnostics(rule_result, model_result, merged)
+
+    def parse_batch(self, titles: list[str]) -> list[ParserResult | None]:
+        if not titles:
+            return []
+        results: list[ParserResult | None] = [None] * len(titles)
+        pending: list[int] = []
+        for index, title in enumerate(titles):
+            if not title:
+                continue
+            profile_result = self._parser_chain.extract(title)
+            if profile_result is not None:
+                results[index] = profile_result
+            else:
+                pending.append(index)
+
+        if not pending:
+            return results
+
+        model = self._title_model
+        if model is None or not model.available:
+            for index in pending:
+                results[index] = self._parse_rule_pipeline(titles[index])
+            return results
+
+        pending_titles = [titles[index] for index in pending]
+        model_results = model.model_results(pending_titles)
+        for index, model_result in zip(pending, model_results):
+            rule_result = self._parse_rule_pipeline(titles[index])
+            results[index] = model.merge(titles[index], model_result, rule_result)
+        return results
+
+    def parse_batch_with_diagnostics(
+        self, titles: list[str]
+    ) -> list[tuple[ParserResult | None, dict[str, Any] | None]]:
+        if not titles:
+            return []
+        results: list[tuple[ParserResult | None, dict[str, Any] | None]] = [(None, None) for _ in titles]
+        pending: list[int] = []
+        for index, title in enumerate(titles):
+            if not title:
+                continue
+            profile_result = self._parser_chain.extract(title)
+            if profile_result is not None:
+                results[index] = (profile_result, None)
+            else:
+                pending.append(index)
+
+        if not pending:
+            return results
+
+        model = self._title_model
+        if model is None or not model.available:
+            for index in pending:
+                results[index] = (self._parse_rule_pipeline(titles[index]), None)
+            return results
+
+        pending_titles = [titles[index] for index in pending]
+        model_results = model.model_results(pending_titles)
+        for index, model_result in zip(pending, model_results):
+            rule_result = self._parse_rule_pipeline(titles[index])
+            merged = model.merge(titles[index], model_result, rule_result)
+            results[index] = (merged, model.diagnostics(rule_result, model_result, merged))
+        return results
+
+    def _parse_rule_pipeline(self, title: str, subtitle: str = "") -> ParserResult | None:
+        if not title:
+            return None
 
         # Phase 1: 预处理
         prepared = prepare_title(title)

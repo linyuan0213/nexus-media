@@ -7,11 +7,12 @@ from unittest.mock import MagicMock, patch
 from app.di.context import AppContext
 from app.media import service as media_service_module
 from app.media.lookup.tmdb_lookup import TmdbLookup
-from app.media.parser.regex import RegexParser
-from app.media.parser.title_model import TitleModelParser
+from app.media.parser.provider import MediaTitleParserProvider
+from app.media.parser.unified import UnifiedParser
 from app.media.service import MediaService
 from app.services import config_reloader as module
 from app.services.config_reloader import ConfigReloader
+from title_model_runner.runner import TitleModelRunner
 
 
 class _Settings:
@@ -69,19 +70,23 @@ class _MediaServiceSettings:
 def test_media_service_reload_parser_toggles_title_model(monkeypatch):
     settings = _MediaServiceSettings(True)
     monkeypatch.setattr(media_service_module, "settings", settings)
-    monkeypatch.setattr(
-        media_service_module,
-        "OnnxTitleModelRunner",
-        lambda: SimpleNamespace(available=True),
+    runner = cast(TitleModelRunner, SimpleNamespace(available=True))
+    provider = MediaTitleParserProvider(
+        runner_factory=lambda: runner,
+        model_enabled_getter=lambda: settings.title_model_enabled,
     )
+    monkeypatch.setattr(media_service_module, "get_parser_provider", lambda: provider)
 
-    svc = MediaService(tmdb_lookup=cast(TmdbLookup, object()), llm_parser=RegexParser())
-    assert isinstance(svc._parser, TitleModelParser)
+    svc = MediaService(tmdb_lookup=cast(TmdbLookup, object()))
+    assert isinstance(svc._parser, UnifiedParser)
+    assert svc._parser.title_model_available
 
     settings.title_model_enabled = False
     svc.reload_parser()
-    assert isinstance(svc._parser, RegexParser)
+    assert isinstance(svc._parser, UnifiedParser)
+    assert not svc._parser.title_model_available
 
     settings.title_model_enabled = True
     svc.reload_parser()
-    assert isinstance(svc._parser, TitleModelParser)
+    assert isinstance(svc._parser, UnifiedParser)
+    assert svc._parser.title_model_available

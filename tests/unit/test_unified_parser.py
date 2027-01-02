@@ -426,10 +426,9 @@ class TestSharedPostProcess:
         from typing import cast
 
         from app.media.lookup.tmdb_lookup import TmdbLookup
-        from app.media.parser.regex import RegexParser
         from app.media.service import MediaService
 
-        return MediaService(tmdb_lookup=cast(TmdbLookup, object()), llm_parser=RegexParser())
+        return MediaService(tmdb_lookup=cast(TmdbLookup, object()))
 
     def test_glue_fix_keeps_real_title(self, parser):
         """'Sparks of Tomorrow' 的 Sparks 不被发布组剥离，集名粘连修复应保留完整标题"""

@@ -497,26 +497,25 @@ app/media/
 ├── fanart.py              # Fanart.tv 图片获取
 │
 ├── parser/                # 文件名解析层
-│   ├── base.py            # BaseParser 接口
-│   ├── regex.py           # RegexParser：正则解析（默认）
-│   ├── llm.py             # LLMParser：AI 解析（可选）
-│   ├── anitopy_adapter.py # Anitopy 动漫解析适配器
-│   ├── token_adapter.py   # Token 分词适配器
+│   ├── base.py            # BaseParser / ParserResult / TitleRecognizer 协议
+│   ├── provider.py        # MediaTitleParserProvider：缓存、模型 runner、配置切换
+│   ├── unified/           # UnifiedParser：插件画像 → 模型 → 规则兜底
+│   │   ├── __init__.py    # 规则管线 + 可选标题模型阶段 + 诊断
+│   │   ├── title_model_stage.py # ONNX 模型融合阶段
+│   │   ├── match_profiles.py
+│   │   ├── preprocessor.py
+│   │   ├── name_extractor.py
+│   │   ├── type_inferrer.py
+│   │   ├── constants.py
+│   │   ├── types.py
+│   │   └── rules/         # 分辨率/编码/季集/年份规则
+│   ├── _metainfo.py       # meta_info()：统一解析入口（索引器/RSS/搜索共用）
 │   ├── episode_mapper.py  # 集数映射（动漫绝对集号 → TMDB 季/集）
-│   ├── _metainfo.py       # 兼容旧接口
-│   ├── _video.py          # 视频元信息解析
-│   ├── _anime.py          # 动漫元信息解析
+│   ├── parse_cache.py
+│   ├── naming_patterns.py
+│   ├── nfo_reader.py
 │   ├── _customization.py  # 自定义匹配
-│   ├── _release_groups.py # 发布组识别
-│   ├── video/             # 视频解析子模块
-│   │   ├── name_parser.py
-│   │   ├── season_episode_parser.py
-│   │   ├── resource_parser.py
-│   │   └── encode_parser.py
-│   └── anime/             # 动漫解析子模块
-│       ├── name_parser.py
-│       ├── season_episode_parser.py
-│       └── resource_parser.py
+│   └── _release_groups.py # 发布组识别
 │
 ├── lookup/                # 外部数据库查询层
 │   ├── base.py            # BaseLookup 接口
@@ -557,8 +556,9 @@ app/media/
 输入：文件名（如 "The.Matrix.1999.2160p.UHD.BluRay.x265.mkv"）
 
 1. Parser 层
-   → RegexParser.parse(title)              # 默认正则解析
-   → 失败则 fallback 到 LLMParser.parse()   # AI 解析兜底
+   → get_parser_provider().get()           # 按配置返回缓存的 UnifiedParser
+   → UnifiedParser: ParserProfile 插件短路 → TitleModelStage 模型优先 → 规则补齐/兜底
+   → MediaService 本地解析无结果时可 fallback 到外部 MediaRecognizerAdapter（LLM）
    → 输出：ParserResult {title_en, year, type, season, episode, ...}
 
 2. Lookup 层
@@ -769,7 +769,7 @@ class SystemLifecycleService:
     ▼
 ┌─────────────┐     ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
 │   Parser    │────▶│   Lookup    │────▶│  MediaInfo  │────▶│   Cache     │
-│(Regex/LLM)  │     │(TMDB/豆瓣/  │     │  组装对象    │     │(写入缓存)   │
+│(Rules/Model/LLM)│     │(TMDB/豆瓣/  │     │  组装对象    │     │(写入缓存)   │
 │             │     │ Bangumi)    │     │             │     │             │
 └─────────────┘     └─────────────┘     └─────────────┘     └─────────────┘
 ```
@@ -823,7 +823,7 @@ class SystemLifecycleService:
 |------|------|
 | **绞杀式迁移** | 从 Flask 迁移到 FastAPI，新功能用 FastAPI Router，旧功能逐步迁移，共享 Service 层 |
 | **声明式站点定义** | 用 JSON 文件描述站点 API/HTML 结构，替代代码中的硬编码 `if site == "m-team"` |
-| **Parser + Lookup 解耦** | 文件名解析与外部数据库查询分离，支持 Regex/LLM 双 Parser，TMDB/豆瓣/Bangumi 多 Lookup |
+| **Parser + Lookup 解耦** | 文件名解析与外部数据库查询分离，支持 UnifiedParser 插件画像 → 标题模型优先 → 规则兜底与可选 LLM 兜底，TMDB/豆瓣/Bangumi 多 Lookup |
 | **插件沙箱** | 动态 `importlib` 加载插件，支持热重载，隔离 `sys.modules` |
 | **统一缓存框架** | 内存/Redis/分层三级适配器，事件驱动，装饰器式缓存声明 |
 | **scoped_session + 请求清理** | SQLAlchemy `scoped_session` 保证线程安全，FastAPI 中间件确保请求结束后 `remove()` |

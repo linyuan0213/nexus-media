@@ -8,7 +8,7 @@ from app.domain.media_types import ProviderMediaType
 from app.infrastructure.cache_system import get_cache_manager
 from app.media.lookup.tmdb_lookup import TmdbLookup
 from app.media.models import MediaInfo
-from app.media.parser import RegexParser
+from app.media.parser import UnifiedParser
 from app.media.parser.base import ParserResult
 
 
@@ -22,7 +22,7 @@ class TestNegativeLookupCache:
             cache.clear()
 
     def test_not_found_is_cached(self):
-        parser = RegexParser()
+        parser = UnifiedParser()
         lookup = TmdbLookup(client=MagicMock())
         parsed = parser.parse("NegativeCacheOnlyTitle 1999")
         assert parsed is not None
@@ -37,7 +37,7 @@ class TestNegativeLookupCache:
             assert mock_lookup.call_count == first_call_count
 
     def test_negative_cache_expires(self):
-        parser = RegexParser()
+        parser = UnifiedParser()
         lookup = TmdbLookup(client=MagicMock())
         parsed = parser.parse("NegativeCacheExpireTitle 2001")
         assert parsed is not None
@@ -216,7 +216,7 @@ class TestEpisodeIndependentLookupCache:
             cache.clear()
 
     def test_same_show_different_episodes_share_lookup(self):
-        parser = RegexParser()
+        parser = UnifiedParser()
         lookup = TmdbLookup(client=MagicMock())
         first = parser.parse("Mortal Journey S01E01")
         second = parser.parse("Mortal Journey S01E02")

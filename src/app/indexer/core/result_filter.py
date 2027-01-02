@@ -605,9 +605,14 @@ class ResultFilter:
             if item.get("_external_indexer") and not match_media:
                 # 直出也要先解析标题，保留动漫/剧集的季集信息；
                 # 只有完全无法解析时才退回 movie。
-                mi = meta_info(title=torrent_name, subtitle=description)
+                mi = meta_info(title=torrent_name, subtitle=description, feedback_source="indexer_result_filter")
                 if not mi.get_name():
-                    mi = meta_info(title=torrent_name, subtitle=description, mtype=ProviderMediaType.MOVIE)
+                    mi = meta_info(
+                        title=torrent_name,
+                        subtitle=description,
+                        mtype=ProviderMediaType.MOVIE,
+                        feedback_source="indexer_result_filter",
+                    )
                 mi.set_torrent_info(
                     site=item.get("_indexer_name", ""),
                     site_order=item.get("_indexer_order", 0),
@@ -656,6 +661,7 @@ class ResultFilter:
                 title=torrent_name,
                 subtitle=f"{labels} {description}",
                 mtype=mtype,
+                feedback_source="indexer_result_filter",
             )
             mi.parsed_seed = ParsedTorrent.from_media(mi)
             # quick_name_match 会用 description 里的中文别名做召回；必须在身份门禁前写入，

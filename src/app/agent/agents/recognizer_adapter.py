@@ -1,18 +1,16 @@
-"""MediaRecognizer → BaseParser 适配器
+"""MediaRecognizer 外部标题识别适配器.
 
-agent 层实现 media 层定义的 BaseParser 端口（依赖倒置）：
-media 层不再 import agent 层，由 Builder 注入本适配器。
+agent 层实现 media 层定义的 TitleRecognizer 协议：
+media 层不 import agent 层，由 Builder 注入本适配器。
 """
 
 from app.agent.agents.media_recognizer import MediaRecognizer, MediaResult
 from app.domain.media_types import ProviderMediaType
-from app.media.parser.base import BaseParser, ParserResult
+from app.media.parser.base import ParserResult
 
 
-class MediaRecognizerParser(BaseParser):
-    """基于 LLM 的解析器 — 包装 MediaRecognizer 并实现 BaseParser 端口"""
-
-    is_llm: bool = True
+class MediaRecognizerAdapter:
+    """基于 LLM 的外部标题识别器 — 不属于 UnifiedParser 核心解析链."""
 
     def __init__(self, recognizer: MediaRecognizer):
         self._recognizer = recognizer
@@ -21,15 +19,13 @@ class MediaRecognizerParser(BaseParser):
     def ready(self) -> bool:
         return self._recognizer.ready
 
-    def parse(self, title: str, subtitle: str = "") -> ParserResult | None:
+    def parse_title(self, title: str) -> ParserResult | None:
         result = self._recognizer.recognize(title)
-        if not result:
-            return None
         return self._convert(result, title)
 
-    def parse_batch(self, titles: list[str]) -> list[ParserResult | None]:
+    def parse_titles(self, titles: list[str]) -> list[ParserResult | None]:
         results = self._recognizer.recognize_batch(titles)
-        return [self._convert(r, t) for r, t in zip(results, titles, strict=False)]
+        return [self._convert(result, title) for result, title in zip(results, titles, strict=False)]
 
     def _convert(self, result: MediaResult | None, org_title: str = "") -> ParserResult | None:
         if not result:
