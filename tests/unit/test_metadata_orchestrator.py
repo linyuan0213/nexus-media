@@ -174,6 +174,49 @@ def test_orchestrator_caches_provider_records():
     assert len(calls) == 2
 
 
+def test_orchestrator_cache_isolates_media_type_for_same_external_id():
+    calls = []
+
+    class _MediaTypeProvider:
+        def __init__(self):
+            self.descriptor = ProviderDescriptor(
+                provider_key="tmdb",
+                display_name="tmdb",
+                capabilities=frozenset({ProviderCapability.DETAIL}),
+                provider_media_types=frozenset({ProviderMediaType.MOVIE, ProviderMediaType.SERIES}),
+                media_kinds=frozenset({MediaKind.MOVIE, MediaKind.EPISODIC}),
+            )
+
+        def detail(self, ref, ctx):
+            calls.append((ref.external_id, ref.media_type))
+            media_type = ref.media_type or ProviderMediaType.SERIES
+            return ProviderRecord(
+                provider=ref.provider,
+                external_id=ref.external_id,
+                refs=[ref],
+                media_type=media_type,
+                title="电影 341099" if media_type == ProviderMediaType.MOVIE else "动漫 341099",
+            )
+
+    registry = MetadataRegistry()
+    registry.register_provider(_MediaTypeProvider())
+    orchestrator = MetadataOrchestrator(registry, cache_ttl_seconds=60)
+    policy = get_preset("tmdb_primary")
+    movie_ref = ProviderRef(provider="tmdb", external_id="341099", media_type=ProviderMediaType.MOVIE)
+    tv_ref = ProviderRef(provider="tmdb", external_id="341099", media_type=ProviderMediaType.SERIES)
+
+    movie = orchestrator.compose("movie-id", [movie_ref], policy, media_type=ProviderMediaType.MOVIE)
+    tv = orchestrator.compose("tv-id", [tv_ref], policy, media_type=ProviderMediaType.SERIES)
+
+    assert movie.metadata is not None and tv.metadata is not None
+    assert movie.metadata.fields["title"].value == "电影 341099"
+    assert tv.metadata.fields["title"].value == "动漫 341099"
+    assert len(calls) == 2
+
+    orchestrator.compose("tv-id-2", [tv_ref], policy, media_type=ProviderMediaType.SERIES)
+    assert len(calls) == 2
+
+
 def test_orchestrator_circuit_breaker_stops_calling_failing_provider():
     calls = []
 

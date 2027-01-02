@@ -61,7 +61,7 @@ class MetadataOrchestrator:
         self._composer = composer or MetadataComposer()
         self._max_workers = max(1, max_workers)
         self._cache_ttl = max(0, cache_ttl_seconds)
-        self._cache: dict[tuple[str, str, str, int, int], tuple[datetime, ProviderRecord]] = {}
+        self._cache: dict[tuple[str, str, str, str, str, int, int], tuple[datetime, ProviderRecord]] = {}
         self._cache_lock = threading.Lock()
         self._runtimes = ProviderRuntimeRegistry()
 
@@ -95,6 +95,13 @@ class MetadataOrchestrator:
         )
         return ComposeResult(metadata=metadata, records=records, errors=errors)
 
+    @staticmethod
+    def _ref_key(ref: ProviderRef) -> tuple[str, str, str, str, str]:
+        """provider 引用键必须包含 media_type；TMDB 的 movie/tv 是两套独立 ID 空间."""
+        media_type = ref.media_type.value if ref.media_type else "auto"
+        provider_media_type = ref.provider_media_type.value if ref.provider_media_type else "auto"
+        return (ref.provider, ref.external_id, ref.scope, media_type, provider_media_type)
+
     def _fetch(
         self,
         refs: list[ProviderRef],
@@ -105,9 +112,9 @@ class MetadataOrchestrator:
 
         jobs = []
         runtimes = {}
-        seen_refs: set[tuple[str, str, str]] = set()
+        seen_refs: set[tuple[str, str, str, str, str]] = set()
         for ref in refs:
-            ref_key = (ref.provider, ref.external_id, ref.scope)
+            ref_key = self._ref_key(ref)
             if ref_key in seen_refs:
                 continue
             seen_refs.add(ref_key)
@@ -134,7 +141,7 @@ class MetadataOrchestrator:
                 errors.append(exc)
                 continue
             capabilities[ref.provider] = set(provider.descriptor.capabilities)
-            runtimes[(ref.provider, ref.external_id, ref.scope)] = runtime
+            runtimes[ref_key] = runtime
             jobs.append(
                 (
                     provider,
@@ -161,7 +168,7 @@ class MetadataOrchestrator:
                 completed = as_completed(future_map, timeout=max(1, deadline))
                 for future in completed:
                     ref, provider = future_map[future]
-                    runtime = runtimes[(ref.provider, ref.external_id, ref.scope)]
+                    runtime = runtimes[self._ref_key(ref)]
                     started = time.monotonic()
                     try:
                         record = future.result()
@@ -213,9 +220,7 @@ class MetadataOrchestrator:
                         records.append(record)
                         self._cache_put(
                             (
-                                ref.provider,
-                                ref.external_id,
-                                ref.scope,
+                                *self._ref_key(ref),
                                 provider.descriptor.result_schema_version,
                                 self._registry.revision,
                             ),
@@ -225,7 +230,7 @@ class MetadataOrchestrator:
                 for future, (ref, _provider) in future_map.items():
                     if future.done():
                         continue
-                    runtime = runtimes[(ref.provider, ref.external_id, ref.scope)]
+                    runtime = runtimes[self._ref_key(ref)]
                     runtime.record_failure()
                     record_provider_result(ref.provider, ok=False, latency_ms=deadline * 1000)
                     errors.append(
@@ -250,7 +255,7 @@ class MetadataOrchestrator:
     def runtime_snapshot(self) -> list[dict]:
         return self._runtimes.snapshot()
 
-    def _cache_get(self, key: tuple[str, str, str, int, int]) -> ProviderRecord | None:
+    def _cache_get(self, key: tuple[str, str, str, str, str, int, int]) -> ProviderRecord | None:
         if not self._cache_ttl:
             return None
         with self._cache_lock:
@@ -263,7 +268,7 @@ class MetadataOrchestrator:
                 return None
             return record
 
-    def _cache_put(self, key: tuple[str, str, str, int, int], record: ProviderRecord) -> None:
+    def _cache_put(self, key: tuple[str, str, str, str, str, int, int], record: ProviderRecord) -> None:
         if not self._cache_ttl:
             return
         with self._cache_lock:
